@@ -1,0 +1,20 @@
+{
+  "name": "linbo-patchless",
+  "version": "1.0.0",
+  "description": "Patchless driver management for linuxmuster-linbo7",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "multer": "^1.4.5-lts.1",
+    "ssh2": "^1.16.0",
+    "adm-zip": "^0.5.16",
+    "zod": "^3.23.8",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "author": "amolani",
+  "license": "GPL-3.0"
+}
