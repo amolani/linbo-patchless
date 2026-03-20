@@ -90,7 +90,6 @@ const imageAssignSchema = z.object({
  */
 router.post(
   '/create-profile',
-  ,
   async (req, res, next) => {
     try {
       const parsed = createProfileSchema.safeParse(req.body);
@@ -143,7 +142,6 @@ router.post(
  */
 router.get(
   '/available-images',
-  ,
   async (req, res, next) => {
     try {
       const images = await driversService.listAvailableImages();
@@ -167,7 +165,6 @@ router.get(
  */
 router.get(
   '/profiles',
-  ,
   async (req, res, next) => {
     try {
       const profiles = await driversService.listProfiles();
@@ -199,7 +196,6 @@ router.get(
  */
 router.get(
   '/profiles/:name',
-  ,
   async (req, res, next) => {
     try {
       const data = await driversService.getMatchConf(req.params.name);
@@ -241,7 +237,6 @@ router.get(
  */
 router.delete(
   '/profiles/:name',
-  ,
   async (req, res, next) => {
     try {
       const result = await driversService.deleteProfile(req.params.name);
@@ -283,7 +278,6 @@ router.delete(
  */
 router.get(
   '/profiles/:name/files',
-  ,
   async (req, res, next) => {
     try {
       const files = await driversService.listFiles(req.params.name);
@@ -340,7 +334,6 @@ router.get(
  */
 router.post(
   '/profiles/:name/upload',
-  ,
   upload.single('file'),
   async (req, res, next) => {
     const tempPath = req.file?.path;
@@ -404,7 +397,6 @@ router.post(
  */
 router.post(
   '/profiles/:name/extract',
-  ,
   upload.single('file'),
   async (req, res, next) => {
     const tempPath = req.file?.path;
@@ -465,7 +457,6 @@ router.post(
  */
 router.delete(
   '/profiles/:name/files',
-  ,
   async (req, res, next) => {
     try {
       const parsed = fileDeleteSchema.safeParse(req.body);
@@ -514,7 +505,6 @@ router.delete(
  */
 router.get(
   '/profiles/:name/match-conf',
-  ,
   async (req, res, next) => {
     try {
       const data = await driversService.getMatchConf(req.params.name);
@@ -567,7 +557,6 @@ router.get(
  */
 router.put(
   '/profiles/:name/match-conf',
-  ,
   async (req, res, next) => {
     try {
       const parsed = matchConfUpdateSchema.safeParse(req.body);
@@ -628,7 +617,6 @@ router.put(
  */
 router.put(
   '/profiles/:name/image',
-  ,
   async (req, res, next) => {
     try {
       const parsed = imageAssignSchema.safeParse(req.body);
@@ -677,7 +665,6 @@ router.put(
  */
 router.delete(
   '/profiles/:name/image',
-  ,
   async (req, res, next) => {
     try {
       const result = await driversService.removeProfileImage(req.params.name);
@@ -764,7 +751,6 @@ router.get('/hwinfo/all', async (req, res, next) => {
  */
 router.post(
   '/hwinfo/scan',
-  ,
   async (req, res, next) => {
     try {
       const result = await hwinfoScanner.scanAllOnline();
