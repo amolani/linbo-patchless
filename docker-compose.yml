@@ -6,7 +6,8 @@ services:
     environment:
       - NODE_ENV=production
       - PATCHLESS_HOST=0.0.0.0
-      - PATCHLESS_API_KEY=dev-key-not-for-production
+      # Container-internal wildcard; the published host port remains loopback-only.
+      - PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true
       - LOG_LEVEL=info
       - DRIVERS_BASE=/data/drivers
       - LINBO_DIR=/data/linbo

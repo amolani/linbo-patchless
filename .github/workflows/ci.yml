@@ -47,3 +47,56 @@ jobs:
         with:
           name: coverage
           path: coverage/
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install package build dependencies
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            build-essential debhelper devscripts lintian nodejs npm rsync
+
+      - name: Validate Debian source package
+        run: dpkg-source --build .
+
+      - name: Build Debian package
+        run: ./scripts/build-deb.sh
+
+      - name: Inspect Debian package
+        run: |
+          package="$(find dist -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          test -n "$package"
+          dpkg-deb --info "$package"
+          dpkg-deb --contents "$package"
+          lintian --fail-on error "$package"
+
+          control_dir="$(mktemp -d)"
+          package_root="$(mktemp -d)"
+          dpkg-deb --control "$package" "$control_dir"
+          dpkg-deb --extract "$package" "$package_root"
+          sh -n "$control_dir/postinst"
+          sh -n "$control_dir/postrm"
+
+          test -f "$package_root/usr/lib/linbo-patchless/src/index.js"
+          find "$package_root/usr/share/doc/linbo-patchless" \
+            -name 'THIRD-PARTY-NOTICES.txt*' -print -quit | grep -q .
+          if find "$package_root/usr/lib/linbo-patchless" \
+            -type f -name '*.node' -print -quit | grep -q .; then
+            echo 'Architecture-all package contains a native Node module' >&2
+            exit 1
+          fi
+          node -e 'require(process.argv[1]); require(process.argv[2])' \
+            "$package_root/usr/lib/linbo-patchless/src/index.js" \
+            "$package_root/usr/lib/linbo-patchless/node_modules/ssh2"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linbo-patchless-deb
+          path: dist/*.deb
+          if-no-files-found: error

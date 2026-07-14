@@ -11,7 +11,6 @@
     .header { background: #16213e; padding: 1rem 2rem; border-bottom: 2px solid #0f3460; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
     .header h1 { font-size: 1.4rem; color: #e94560; }
     .header .subtitle { color: #888; font-size: 0.9rem; }
-    .header .spacer { flex: 1; }
     .container { max-width: 1200px; margin: 0 auto; padding: 2rem; }
     .card { background: #16213e; border-radius: 8px; padding: 1.5rem; margin-bottom: 1rem; border: 1px solid #0f3460; }
     .card h2, .panel h3 { color: #e94560; font-size: 1.1rem; }
@@ -40,7 +39,6 @@
     .badge-green { background: #1b5e20; color: #a5d6a7; }
     .badge-blue { background: #0d47a1; color: #90caf9; }
     .badge-gray { background: #333; color: #bbb; }
-    .badge-red { background: #7f1d1d; color: #fecaca; }
     .status { display: flex; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
     .status-item { background: #0f3460; padding: 0.5rem 1rem; border-radius: 4px; min-width: 130px; }
     .status-item .label { font-size: 0.75rem; color: #aaa; }
@@ -72,10 +70,8 @@
     .muted { color: #888; }
     .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 100; align-items: center; justify-content: center; padding: 1rem; }
     .modal-overlay.active { display: flex; }
-    #keyModal { z-index: 110; }
     .modal { background: #16213e; border-radius: 8px; padding: 2rem; width: min(100%, 600px); border: 1px solid #0f3460; box-shadow: 0 20px 60px rgba(0,0,0,0.4); }
     .modal h3 { color: #e94560; margin-bottom: 1rem; }
-    .check-row { display: flex; gap: 0.5rem; align-items: center; color: #bbb; font-size: 0.85rem; }
     .separator { border: 0; border-top: 1px solid #0f3460; margin: 1rem 0; }
     #log { background: #0a0a1a; padding: 1rem; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85rem; max-height: 220px; min-height: 70px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
     @media (max-width: 800px) {
@@ -91,9 +87,6 @@
   <header class="header">
     <h1>LINBO Patchless</h1>
     <span class="subtitle">Treiber Manager</span>
-    <div class="spacer"></div>
-    <span class="badge badge-gray" id="authState">API-Key fehlt</span>
-    <button class="btn btn-secondary btn-sm" id="keyButton" type="button">API-Key</button>
   </header>
 
   <main class="container">
@@ -212,28 +205,6 @@
     </section>
   </main>
 
-  <div class="modal-overlay" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalHeading" aria-hidden="true">
-    <div class="modal">
-      <h3 id="keyModalHeading">API-Key eingeben</h3>
-      <form id="keyForm">
-        <div class="form-group">
-          <label for="apiKeyInput">API-Key</label>
-          <input class="input" id="apiKeyInput" type="password" autocomplete="off" placeholder="API-Key eingeben">
-        </div>
-        <label class="check-row">
-          <input id="rememberKey" type="checkbox">
-          Auf diesem Browser dauerhaft speichern
-        </label>
-        <div class="help" id="keyHelp">Ohne Häkchen bleibt der Key nur bis zum Schließen des Browser-Tabs gespeichert. Die Oberfläche sollte nur über HTTPS oder ein vertrauenswürdiges Admin-Netz verwendet werden.</div>
-        <div class="actions actions-end">
-          <button class="btn btn-secondary" id="keyCancelButton" type="button">Abbrechen</button>
-          <button class="btn btn-danger" id="keyRemoveButton" type="button">Key entfernen</button>
-          <button class="btn btn-primary" type="submit">Übernehmen</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <div class="modal-overlay" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanModalHeading" aria-hidden="true">
     <div class="modal">
       <h3 id="scanModalHeading">HWInfo Scan — Neues Profil</h3>
@@ -267,7 +238,6 @@
     'use strict';
 
     const API = '/api/v1/drivers';
-    const STORAGE_KEY = 'patchless-api-key';
     const state = {
       profiles: [],
       images: [],
@@ -275,7 +245,6 @@
       imagesLoaded: false,
       selectedName: null,
       detailRequest: 0,
-      volatileApiKey: '',
       logLines: ['Bereit.'],
     };
 
@@ -295,56 +264,11 @@
       return button;
     }
 
-    function storageGet(storage) {
-      try { return storage.getItem(STORAGE_KEY) || ''; } catch (_) { return ''; }
-    }
-
-    function storageSet(storage, value) {
-      try {
-        if (value) storage.setItem(STORAGE_KEY, value);
-        else storage.removeItem(STORAGE_KEY);
-        return true;
-      } catch (_) {
-        return false;
-      }
-    }
-
-    function getApiKey() {
-      return state.volatileApiKey || storageGet(sessionStorage) || storageGet(localStorage);
-    }
-
-    function setApiKey(key, persistent) {
-      state.volatileApiKey = key;
-      storageSet(sessionStorage, '');
-      storageSet(localStorage, '');
-      if (!key) return;
-      const stored = storageSet(persistent ? localStorage : sessionStorage, key);
-      if (stored) state.volatileApiKey = '';
-    }
-
-    function updateAuthState(rejected = false) {
-      const hasKey = Boolean(getApiKey());
-      const badge = byId('authState');
-      badge.textContent = rejected ? 'API-Key abgelehnt' : (hasKey ? 'API-Key gesetzt' : 'API-Key fehlt');
-      badge.className = 'badge ' + (rejected ? 'badge-red' : (hasKey ? 'badge-green' : 'badge-gray'));
-    }
-
     function setModal(modal, open) {
       modal.classList.toggle('active', open);
       modal.setAttribute('aria-hidden', open ? 'false' : 'true');
     }
 
-    function showKeyModal(message) {
-      const sessionKey = storageGet(sessionStorage);
-      const localKey = storageGet(localStorage);
-      byId('apiKeyInput').value = getApiKey();
-      byId('rememberKey').checked = Boolean(localKey && !sessionKey);
-      byId('keyHelp').textContent = message || 'Ohne Häkchen bleibt der Key nur bis zum Schließen des Browser-Tabs gespeichert. Die Oberfläche sollte nur über HTTPS oder ein vertrauenswürdiges Admin-Netz verwendet werden.';
-      setModal(byId('keyModal'), true);
-      window.setTimeout(() => byId('apiKeyInput').focus(), 0);
-    }
-
-    function closeKeyModal() { setModal(byId('keyModal'), false); }
     async function showScanModal() {
       setModal(byId('scanModal'), true);
       await loadServerInventories();
@@ -396,8 +320,6 @@
 
     async function apiData(path, options = {}) {
       const headers = new Headers(options.headers || {});
-      const key = getApiKey();
-      if (key) headers.set('X-API-Key', key);
       if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
         headers.set('Content-Type', 'application/json');
       }
@@ -413,27 +335,21 @@
       if (!response.ok || (payload && payload.error)) {
         const remote = payload && payload.error ? payload.error : {};
         const error = new ApiError(remote.message || response.statusText || 'API-Anfrage fehlgeschlagen', response.status, remote.code, remote.details);
-        if (response.status === 401) {
-          updateAuthState(true);
-          showKeyModal('Der API-Key fehlt oder wurde vom Server abgelehnt. Bitte einen gültigen Key eingeben.');
-        }
         throw error;
       }
-      updateAuthState();
       return payload ? payload.data : null;
     }
 
     function friendlyError(error) {
       if (!(error instanceof ApiError)) return error && error.message ? error.message : String(error);
       if (error.status === 0) return error.message;
-      if (error.status === 401) return 'API-Key fehlt oder ist ungültig.';
+      if (error.status === 401) return 'Anfrage nicht autorisiert: ' + error.message;
       if (error.status === 403) return 'Zugriff verweigert: ' + error.message;
       if (error.status === 404) return 'Nicht gefunden: ' + error.message;
       if (error.status === 409) return 'Konflikt: ' + error.message;
       if (error.status === 413) return 'Die hochgeladene Datei ist zu groß.';
       if (error.status === 429) return 'Zu viele Anfragen. Bitte kurz warten und erneut versuchen.';
       if (error.status === 502 || error.status === 504) return 'Der LINBO-Client ist per SSH nicht erreichbar: ' + error.message;
-      if (error.status === 503 && error.code === 'NO_API_KEY') return 'Auf dem Server ist noch kein API-Key konfiguriert.';
       if (error.status >= 500) return 'Serverfehler: ' + error.message;
       return error.message + (error.code ? ' (' + error.code + ')' : '');
     }
@@ -720,12 +636,6 @@
     }
 
     async function refreshAll() {
-      if (!getApiKey()) {
-        state.profiles = [];
-        setTableMessage(byId('profiles'), 5, 'Bitte zuerst den API-Key eingeben.');
-        showKeyModal();
-        return;
-      }
       const button = byId('refreshButton');
       await withBusy(button, 'Lade …', async () => {
         const results = await Promise.allSettled([fetchProfiles(), fetchImages()]);
@@ -1055,33 +965,6 @@
     }
 
     function bindEvents() {
-      byId('keyButton').addEventListener('click', () => showKeyModal());
-      byId('keyCancelButton').addEventListener('click', closeKeyModal);
-      byId('keyRemoveButton').addEventListener('click', () => {
-        setApiKey('', false);
-        updateAuthState();
-        closeKeyModal();
-        closeProfile();
-        state.profiles = [];
-        setTableMessage(byId('profiles'), 5, 'Bitte zuerst den API-Key eingeben.');
-        showNotice('API-Key wurde aus dem Browser entfernt.', 'info');
-        log('API-Key entfernt.');
-      });
-      byId('keyForm').addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const key = byId('apiKeyInput').value.trim();
-        if (!key) {
-          showNotice('Bitte einen API-Key eingeben oder „Key entfernen“ wählen.', 'error', true);
-          byId('apiKeyInput').focus();
-          return;
-        }
-        setApiKey(key, byId('rememberKey').checked);
-        updateAuthState();
-        closeKeyModal();
-        log('API-Key übernommen.');
-        await refreshAll();
-      });
-
       byId('scanButton').addEventListener('click', showScanModal);
       byId('scanCancelButton').addEventListener('click', closeScanModal);
       byId('inventoryHost').addEventListener('change', syncInventoryButton);
@@ -1119,26 +1002,23 @@
         byId('log').textContent = 'Bereit.';
       });
 
-      for (const modal of [byId('keyModal'), byId('scanModal')]) {
+      for (const modal of [byId('scanModal')]) {
         modal.addEventListener('click', (event) => {
           if (event.target === modal) setModal(modal, false);
         });
       }
       document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
-        if (byId('keyModal').classList.contains('active')) closeKeyModal();
-        else if (byId('scanModal').classList.contains('active')) closeScanModal();
+        if (byId('scanModal').classList.contains('active')) closeScanModal();
       });
     }
 
     async function init() {
       bindEvents();
-      updateAuthState();
-      setTableMessage(byId('profiles'), 5, getApiKey() ? 'Lade Profile …' : 'Bitte zuerst den API-Key eingeben.');
+      setTableMessage(byId('profiles'), 5, 'Lade Profile …');
       renderImageSelect('');
       await loadStatus();
-      if (getApiKey()) await refreshAll();
-      else window.setTimeout(() => showKeyModal(), 300);
+      await refreshAll();
     }
 
     init();

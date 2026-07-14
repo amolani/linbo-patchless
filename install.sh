@@ -22,7 +22,7 @@ INSTALL_DIR="/opt/linbo-patchless"
 CONFIG_DIR="/etc/linbo-patchless"
 ENV_FILE="$CONFIG_DIR/env"
 UNIT_FILE="/etc/systemd/system/linbo-patchless.service"
-API_KEY_FILE="$CONFIG_DIR/api-key"
+LEGACY_API_KEY_FILE="$CONFIG_DIR/api-key"
 CLIENT_KEY="$CONFIG_DIR/client_key"
 CLIENT_PUB="/root/.ssh/id_linbo_patchless.pub"
 CLIENT_KEY_MARKER="$CONFIG_DIR/client-key-linbofs.sha256"
@@ -113,6 +113,11 @@ echo -e "${BLUE}+--------------------------------------------------+${NC}"
 echo ""
 
 [[ "$EUID" -eq 0 ]] || { log_error "Must run as root"; exit 1; }
+
+if dpkg-query -W -f='${db:Status-Abbrev}' linbo-patchless 2>/dev/null | grep -q '^ii'; then
+    log_error "The linbo-patchless Debian package is installed; use apt to update it instead of install.sh"
+    exit 1
+fi
 
 # =============================================================================
 # Distribution and packages
@@ -239,22 +244,17 @@ install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$STATE_DIR" "$HWINFO_
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0755 "$DRIVERS_BASE"
 
 # =============================================================================
-# API key and dedicated LINBO client authentication key
+# Dedicated LINBO client authentication key
 # =============================================================================
-for sensitive_file in "$API_KEY_FILE" "$CLIENT_KEY" "$ENV_FILE"; do
+for sensitive_file in "$CLIENT_KEY" "$ENV_FILE"; do
     [[ ! -L "$sensitive_file" ]] || { log_error "Refusing symbolic link at $sensitive_file"; exit 1; }
 done
 
-if [[ ! -s "$API_KEY_FILE" ]]; then
-    API_KEY_TMP="$(mktemp "$CONFIG_DIR/.api-key.XXXXXX")"
-    openssl rand -hex 32 > "$API_KEY_TMP"
-    install -o root -g "$SERVICE_GROUP" -m 0640 "$API_KEY_TMP" "$API_KEY_FILE"
-    rm -f -- "$API_KEY_TMP"
-    log_ok "API key generated at $API_KEY_FILE"
-else
-    chown root:"$SERVICE_GROUP" "$API_KEY_FILE"
-    chmod 0640 "$API_KEY_FILE"
-    log_ok "Existing API key retained at $API_KEY_FILE"
+if [[ -L "$LEGACY_API_KEY_FILE" ]]; then
+    log_warn "Obsolete API-key symlink left untouched: $LEGACY_API_KEY_FILE"
+elif [[ -f "$LEGACY_API_KEY_FILE" ]]; then
+    rm -f -- "$LEGACY_API_KEY_FILE"
+    log_ok "Obsolete API key removed"
 fi
 
 if [[ ! -s "$CLIENT_KEY" ]]; then
@@ -369,6 +369,18 @@ ensure_env() {
     fi
 }
 
+remove_env() {
+    local key="$1" tmp
+    tmp="$(mktemp "$CONFIG_DIR/.env.XXXXXX")"
+    awk -v key="$key" '
+        $0 ~ "^[[:space:]]*#?[[:space:]]*" key "[[:space:]]*=" { next }
+        { print }
+    ' "$ENV_FILE" > "$tmp"
+    chown root:"$SERVICE_GROUP" "$tmp"
+    chmod 0640 "$tmp"
+    mv -f -- "$tmp" "$ENV_FILE"
+}
+
 read_env_value() {
     local key="$1"
     awk -v key="$key" '
@@ -387,7 +399,8 @@ read_env_value() {
 ensure_env PATCHLESS_HOST "127.0.0.1"
 ensure_env PATCHLESS_ALLOW_PLAINTEXT_REMOTE "false"
 ensure_env PATCHLESS_PORT "3001"
-upsert_env PATCHLESS_API_KEY_FILE "$API_KEY_FILE"
+remove_env PATCHLESS_API_KEY_FILE
+remove_env PATCHLESS_API_KEY
 upsert_env DRIVERS_BASE "$DRIVERS_BASE"
 upsert_env LINBO_DIR "/srv/linbo"
 upsert_env HWINFO_DIR "$HWINFO_DIR"
@@ -405,10 +418,9 @@ upsert_env SEVEN_ZIP_BIN "$SEVEN_ZIP_BIN"
 ensure_env HEALTH_REQUIRE_SSH "true"
 ensure_env HEALTH_REQUIRE_INVENTORY "true"
 
-# Older releases wrote 0.0.0.0 as an implicit default. Migrate that legacy
-# exposure unless an administrator explicitly acknowledges remote plaintext
-# HTTP. Specific non-loopback addresses are retained but warned about because
-# they were necessarily an operator choice.
+# Migrate every non-loopback bind unless an administrator explicitly
+# acknowledges remote plaintext HTTP. This includes specific addresses from
+# older configurations that predate the acknowledgement flag.
 CONFIGURED_HOST="$(read_env_value PATCHLESS_HOST)"
 ALLOW_PLAINTEXT_REMOTE="$(read_env_value PATCHLESS_ALLOW_PLAINTEXT_REMOTE)"
 case "$CONFIGURED_HOST" in
@@ -422,7 +434,9 @@ case "$CONFIGURED_HOST" in
     127.0.0.1|localhost|::1|"[::1]") ;;
     *)
         if [[ "${ALLOW_PLAINTEXT_REMOTE,,}" != "true" ]]; then
-            log_warn "PATCHLESS_HOST=$CONFIGURED_HOST is remotely reachable over plaintext HTTP; prefer 127.0.0.1 plus HTTPS"
+            upsert_env PATCHLESS_HOST "127.0.0.1"
+            CONFIGURED_HOST="127.0.0.1"
+            log_warn "Migrated unconfirmed remote HTTP bind to 127.0.0.1; set PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true only for a deliberate direct exposure"
         fi
         ;;
 esac
@@ -556,7 +570,6 @@ Type=simple
 User=linbo-patchless
 Group=linbo-patchless
 WorkingDirectory=/opt/linbo-patchless
-ExecStartPre=/usr/bin/test -r /etc/linbo-patchless/api-key
 ExecStartPre=/usr/bin/test -r /etc/linbo-patchless/client_key
 ExecStartPre=/usr/bin/test -w /srv/linbo/drivers
 ExecStartPre=/usr/bin/test -r /srv/linbo/images
@@ -676,7 +689,6 @@ echo ""
 echo "  UI:       http://${DISPLAY_HOST}:${HEALTH_PORT}/"
 echo "  API:      http://${DISPLAY_HOST}:${HEALTH_PORT}/api/v1/drivers"
 echo "  Health:   http://${DISPLAY_HOST}:${HEALTH_PORT}/health"
-echo "  API key:  $API_KEY_FILE (value is intentionally not printed)"
 echo "  Config:   $ENV_FILE"
 echo ""
 log_warn "Rerun this installer if /health reports a new image directory unwritable or after restoring /srv/linbo/images."

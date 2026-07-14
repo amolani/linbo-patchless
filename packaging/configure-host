@@ -1,0 +1,332 @@
+#!/bin/bash
+set -Eeuo pipefail
+umask 027
+export LC_ALL=C
+
+SERVICE_USER="linbo-patchless"
+SERVICE_GROUP="linbo-patchless"
+CONFIG_DIR="/etc/linbo-patchless"
+ENV_FILE="$CONFIG_DIR/env"
+CLIENT_KEY="$CONFIG_DIR/client_key"
+CLIENT_PUB="/root/.ssh/id_linbo_patchless.pub"
+CLIENT_KEY_MARKER="$CONFIG_DIR/client-key-linbofs.sha256"
+LEGACY_API_KEY="$CONFIG_DIR/api-key"
+DRIVERS_BASE="/srv/linbo/drivers"
+IMAGES_DIR="/srv/linbo/images"
+STATE_DIR="/var/lib/linbo-patchless"
+HWINFO_DIR="$STATE_DIR/hwinfo"
+SERVER_HWINFO_DIR="/var/log/linuxmuster/linbo"
+DEVICES_CSV="/etc/linuxmuster/sophomorix/default-school/devices.csv"
+DROPBEAR_HOST_KEY="/etc/linuxmuster/linbo/dropbear_ed25519_host_key"
+LINBOFS_ARCHIVE="/srv/linbo/linbofs64"
+LEGACY_UNIT="/etc/systemd/system/linbo-patchless.service"
+LEGACY_WANTS_LINK="/etc/systemd/system/multi-user.target.wants/linbo-patchless.service"
+TEMP_FILES=()
+
+log() {
+    printf 'linbo-patchless: %s\n' "$*"
+}
+
+warn() {
+    printf 'linbo-patchless: warning: %s\n' "$*" >&2
+}
+
+fail() {
+    printf 'linbo-patchless: error: %s\n' "$*" >&2
+    exit 1
+}
+
+cleanup() {
+    local file
+    for file in "${TEMP_FILES[@]:-}"; do
+        [[ -n "$file" ]] && rm -f -- "$file"
+    done
+}
+trap cleanup EXIT
+
+new_temp() {
+    local template="$1"
+    REPLY="$(mktemp "$template")"
+    TEMP_FILES+=("$REPLY")
+}
+
+assert_regular_or_missing() {
+    local path="$1"
+    [[ ! -L "$path" ]] || fail "refusing symbolic link at $path"
+    [[ ! -e "$path" || -f "$path" ]] || fail "expected a regular file at $path"
+}
+
+[[ "$EUID" -eq 0 ]] || fail "run this command as root"
+[[ -r /etc/os-release ]] || fail "/etc/os-release is not readable"
+# shellcheck disable=SC1091
+source /etc/os-release
+if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "26.04" ]]; then
+    fail "Ubuntu 26.04 is required (found: ${PRETTY_NAME:-unknown})"
+fi
+
+LINBO_PKG_VERSION="$(dpkg-query -W -f='${Version}' linuxmuster-linbo7 2>/dev/null)" || \
+    fail "linuxmuster-linbo7 is not installed"
+dpkg --compare-versions "$LINBO_PKG_VERSION" ge "4.3.33-0" || \
+    fail "linuxmuster-linbo7 >= 4.3.33-0 is required (installed: $LINBO_PKG_VERSION)"
+if dpkg --compare-versions "$LINBO_PKG_VERSION" lt "7.4.5"; then
+    warn "LINBO $LINBO_PKG_VERSION provides the native hook but has not been end-to-end verified; the reference baseline is 7.4.5"
+fi
+[[ -d /srv/linbo ]] || fail "/srv/linbo does not exist"
+[[ -d "$IMAGES_DIR" ]] || fail "$IMAGES_DIR does not exist"
+[[ -r "$DROPBEAR_HOST_KEY" ]] || fail "LINBO host key not found: $DROPBEAR_HOST_KEY"
+command -v update-linbofs >/dev/null 2>&1 || fail "update-linbofs is not available"
+
+if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
+    adduser --system --group --home "$STATE_DIR" --no-create-home \
+        --shell /usr/sbin/nologin "$SERVICE_USER"
+    log "created system account $SERVICE_USER"
+fi
+SERVICE_GROUP="$(id -gn "$SERVICE_USER")"
+
+install -d -o root -g "$SERVICE_GROUP" -m 0750 "$CONFIG_DIR"
+install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$STATE_DIR" "$HWINFO_DIR"
+install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0755 "$DRIVERS_BASE"
+
+assert_regular_or_missing "$ENV_FILE"
+assert_regular_or_missing "$CLIENT_KEY"
+assert_regular_or_missing "$CLIENT_KEY.pub"
+assert_regular_or_missing "$CLIENT_KEY_MARKER"
+
+if [[ ! -f "$ENV_FILE" ]]; then
+    new_temp "$CONFIG_DIR/.env.XXXXXX"
+    env_tmp="$REPLY"
+    printf '%s\n' '# LINBO Patchless runtime configuration.' > "$env_tmp"
+    chown root:"$SERVICE_GROUP" "$env_tmp"
+    chmod 0640 "$env_tmp"
+    mv -f -- "$env_tmp" "$ENV_FILE"
+fi
+
+# API authentication was removed. Strip only active legacy variables so that
+# comments and unrelated operator configuration remain intact.
+new_temp "$CONFIG_DIR/.env.XXXXXX"
+env_tmp="$REPLY"
+awk '
+    /^[[:space:]]*PATCHLESS_API_KEY(_FILE)?[[:space:]]*=/ { next }
+    { print }
+' "$ENV_FILE" > "$env_tmp"
+chown root:"$SERVICE_GROUP" "$env_tmp"
+chmod 0640 "$env_tmp"
+mv -f -- "$env_tmp" "$ENV_FILE"
+
+if [[ -L "$LEGACY_API_KEY" ]]; then
+    warn "leaving legacy API-key symlink untouched: $LEGACY_API_KEY"
+elif [[ -f "$LEGACY_API_KEY" ]]; then
+    rm -f -- "$LEGACY_API_KEY"
+    log "removed legacy API-key file"
+fi
+
+if [[ ! -s "$CLIENT_KEY" ]]; then
+    rm -f -- "$CLIENT_KEY" "$CLIENT_KEY.pub"
+    ssh-keygen -q -t ed25519 -N '' -C linbo-patchless -f "$CLIENT_KEY"
+    log "generated dedicated LINBO client key"
+fi
+chown root:"$SERVICE_GROUP" "$CLIENT_KEY"
+chmod 0640 "$CLIENT_KEY"
+if [[ -f "$CLIENT_KEY.pub" ]]; then
+    chown root:root "$CLIENT_KEY.pub"
+    chmod 0644 "$CLIENT_KEY.pub"
+fi
+
+[[ ! -L /root/.ssh ]] || fail "refusing symbolic link at /root/.ssh"
+install -d -o root -g root -m 0700 /root/.ssh
+assert_regular_or_missing "$CLIENT_PUB"
+new_temp "$CONFIG_DIR/.client-pub.XXXXXX"
+client_pub_tmp="$REPLY"
+ssh-keygen -y -f "$CLIENT_KEY" > "$client_pub_tmp"
+if [[ ! -f "$CLIENT_PUB" ]] || ! cmp -s "$client_pub_tmp" "$CLIENT_PUB"; then
+    install -o root -g root -m 0644 "$client_pub_tmp" "$CLIENT_PUB"
+fi
+
+CLIENT_PUB_HASH="$(sha256sum "$CLIENT_PUB" | awk '{ print $1 }')"
+INSTALLED_PUB_HASH="$(cat "$CLIENT_KEY_MARKER" 2>/dev/null || true)"
+CLIENT_PUB_TYPE="$(awk 'NR == 1 { print $1 }' "$CLIENT_PUB")"
+CLIENT_PUB_BODY="$(awk 'NR == 1 { print $2 }' "$CLIENT_PUB")"
+
+linbofs_contains_client_key() {
+    [[ -r "$LINBOFS_ARCHIVE" && -n "$CLIENT_PUB_TYPE" && -n "$CLIENT_PUB_BODY" ]] || return 1
+    xz -dc -- "$LINBOFS_ARCHIVE" 2>/dev/null \
+        | cpio -i --quiet --to-stdout .ssh/authorized_keys 2>/dev/null \
+        | awk -v type="$CLIENT_PUB_TYPE" -v body="$CLIENT_PUB_BODY" '
+            $1 == type && $2 == body { found = 1 }
+            END { exit(found ? 0 : 1) }
+        '
+}
+
+LINBOFS_HAS_CLIENT_KEY=0
+if linbofs_contains_client_key; then
+    LINBOFS_HAS_CLIENT_KEY=1
+fi
+
+if [[ "$CLIENT_PUB_HASH" != "$INSTALLED_PUB_HASH" || \
+      ! -f "$LINBOFS_ARCHIVE" || \
+      "$LINBOFS_HAS_CLIENT_KEY" -ne 1 || \
+      ( -f "$LINBOFS_ARCHIVE" && "$LINBOFS_ARCHIVE" -nt "$CLIENT_KEY_MARKER" ) ]]; then
+    log "embedding dedicated public key into linbofs"
+    update-linbofs
+    linbofs_contains_client_key || \
+        fail "update-linbofs completed, but $LINBOFS_ARCHIVE does not contain the key"
+    new_temp "$CONFIG_DIR/.client-key-marker.XXXXXX"
+    marker_tmp="$REPLY"
+    printf '%s\n' "$CLIENT_PUB_HASH" > "$marker_tmp"
+    install -o root -g root -m 0644 "$marker_tmp" "$CLIENT_KEY_MARKER"
+else
+    log "linbofs already contains the current client key"
+fi
+
+HOST_FINGERPRINT="$(dropbearkey -y -f "$DROPBEAR_HOST_KEY" 2>/dev/null | awk '/^Fingerprint:/ { print $2; exit }')"
+HOST_FINGERPRINT="${HOST_FINGERPRINT%=}"
+[[ "$HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || \
+    fail "could not derive a valid SHA256 fingerprint from $DROPBEAR_HOST_KEY"
+
+SEVEN_ZIP_BIN=""
+for candidate in /usr/bin/7zz /usr/bin/7z; do
+    [[ -x "$candidate" ]] || continue
+    candidate_version="$("$candidate" i 2>&1 | grep -Eo '[0-9]{2,3}\.[0-9]{2}' | sed -n '1p')"
+    if [[ -n "$candidate_version" ]] && dpkg --compare-versions "$candidate_version" ge "25.01"; then
+        SEVEN_ZIP_BIN="$candidate"
+        break
+    fi
+done
+[[ -n "$SEVEN_ZIP_BIN" ]] || fail "7-Zip 25.01 or newer is required"
+
+upsert_env() {
+    local key="$1" value="$2" tmp
+    new_temp "$CONFIG_DIR/.env.XXXXXX"
+    tmp="$REPLY"
+    awk -v key="$key" -v value="$value" '
+        BEGIN { found = 0 }
+        $0 ~ "^[[:space:]]*#?[[:space:]]*" key "[[:space:]]*=" {
+            if (!found) print key "=" value
+            found = 1
+            next
+        }
+        { print }
+        END { if (!found) print key "=" value }
+    ' "$ENV_FILE" > "$tmp"
+    chown root:"$SERVICE_GROUP" "$tmp"
+    chmod 0640 "$tmp"
+    mv -f -- "$tmp" "$ENV_FILE"
+}
+
+ensure_env() {
+    local key="$1" value="$2"
+    if ! grep -Eq "^[[:space:]]*${key}[[:space:]]*=" "$ENV_FILE"; then
+        upsert_env "$key" "$value"
+    fi
+}
+
+read_env_value() {
+    local key="$1"
+    awk -v key="$key" '
+        $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
+            value = $0
+            sub("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*", "", value)
+            sub(/[[:space:]]+$/, "", value)
+            if (value ~ /^\".*\"$/ || value ~ /^\047.*\047$/) {
+                value = substr(value, 2, length(value) - 2)
+            }
+        }
+        END { print value }
+    ' "$ENV_FILE"
+}
+
+ensure_env PATCHLESS_HOST "127.0.0.1"
+ensure_env PATCHLESS_ALLOW_PLAINTEXT_REMOTE "false"
+ensure_env PATCHLESS_PORT "3001"
+upsert_env DRIVERS_BASE "$DRIVERS_BASE"
+upsert_env LINBO_DIR "/srv/linbo"
+upsert_env HWINFO_DIR "$HWINFO_DIR"
+upsert_env LINBO_HWINFO_DIR "$SERVER_HWINFO_DIR"
+upsert_env LINBO_DEVICES_CSV "$DEVICES_CSV"
+ensure_env HWINFO_STALE_HOURS "168"
+upsert_env LINBO_CLIENT_SSH_KEY "$CLIENT_KEY"
+ensure_env LINBO_CLIENT_SSH_PORT "2222"
+ensure_env SSH_TIMEOUT "10000"
+ensure_env SSH_ALLOWED_CIDRS "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+upsert_env SSH_STRICT_HOST_KEY "true"
+upsert_env SSH_HOST_KEY_ALGORITHM "ssh-ed25519"
+upsert_env SSH_HOST_FINGERPRINT "$HOST_FINGERPRINT"
+upsert_env SEVEN_ZIP_BIN "$SEVEN_ZIP_BIN"
+ensure_env HEALTH_REQUIRE_SSH "true"
+ensure_env HEALTH_REQUIRE_INVENTORY "true"
+
+# Migrate every non-loopback bind unless the administrator explicitly accepted
+# remotely reachable plaintext HTTP. This includes specific addresses because
+# early source installs may have retained them without an acknowledgement flag.
+CONFIGURED_HOST="$(read_env_value PATCHLESS_HOST)"
+ALLOW_PLAINTEXT_REMOTE="$(read_env_value PATCHLESS_ALLOW_PLAINTEXT_REMOTE)"
+case "$CONFIGURED_HOST" in
+    0.0.0.0|::|::0|0:0:0:0:0:0:0:0|"[::]"|"[::0]"|"[0:0:0:0:0:0:0:0]")
+        if [[ "${ALLOW_PLAINTEXT_REMOTE,,}" != "true" ]]; then
+            upsert_env PATCHLESS_HOST "127.0.0.1"
+            log "migrated legacy wildcard HTTP bind to 127.0.0.1"
+        fi
+        ;;
+    127.0.0.1|localhost|::1|"[::1]")
+        ;;
+    *)
+        if [[ "${ALLOW_PLAINTEXT_REMOTE,,}" != "true" ]]; then
+            upsert_env PATCHLESS_HOST "127.0.0.1"
+            log "migrated unconfirmed remote HTTP bind to 127.0.0.1"
+        fi
+        ;;
+esac
+
+chown root:"$SERVICE_GROUP" "$ENV_FILE"
+chmod 0640 "$ENV_FILE"
+chown -R "$SERVICE_USER":"$SERVICE_GROUP" "$DRIVERS_BASE" "$STATE_DIR"
+find "$DRIVERS_BASE" -type d -exec chmod 0755 {} +
+find "$DRIVERS_BASE" -type f -exec chmod 0644 {} +
+
+if [[ -d "$SERVER_HWINFO_DIR" ]]; then
+    setfacl -R -m "u:${SERVICE_USER}:rX" "$SERVER_HWINFO_DIR"
+    find "$SERVER_HWINFO_DIR" -type d -exec setfacl -m "d:u:${SERVICE_USER}:rX" {} +
+fi
+if [[ -f "$DEVICES_CSV" ]]; then
+    setfacl -m "u:${SERVICE_USER}:r" "$DEVICES_CSV"
+fi
+
+if ! setfacl -m "u:${SERVICE_USER}:rX,d:u:${SERVICE_USER}:rwx,d:m::rwx" "$IMAGES_DIR"; then
+    fail "could not apply ACLs to $IMAGES_DIR"
+fi
+if ! find "$IMAGES_DIR" -mindepth 1 -maxdepth 1 -type d \
+    -exec setfacl -m "u:${SERVICE_USER}:rwx,m::rwx" {} +; then
+    fail "could not apply ACLs to current image directories"
+fi
+
+# A unit created by the former source installer lives in /etc and therefore
+# shadows the package-owned unit in /lib or /usr/lib. Do this migration only
+# after every other host check/configuration succeeded. Remove only the exact
+# legacy layout; never delete an operator-defined override.
+if [[ -L "$LEGACY_UNIT" ]]; then
+    fail "$LEGACY_UNIT is a local symlink that overrides the packaged service; review and remove it before retrying"
+elif [[ -f "$LEGACY_UNIT" ]]; then
+    if grep -Fqx 'WorkingDirectory=/opt/linbo-patchless' "$LEGACY_UNIT" && \
+       grep -Fqx 'ExecStart=/usr/bin/node /opt/linbo-patchless/src/index.js' "$LEGACY_UNIT"; then
+        wants_target=""
+        if [[ -L "$LEGACY_WANTS_LINK" ]]; then
+            wants_target="$(readlink "$LEGACY_WANTS_LINK")"
+            case "$wants_target" in
+                "$LEGACY_UNIT"|../linbo-patchless.service)
+                    ;;
+                *)
+                    fail "$LEGACY_WANTS_LINK has an unexpected target: $wants_target"
+                    ;;
+            esac
+        elif [[ -e "$LEGACY_WANTS_LINK" ]]; then
+            fail "$LEGACY_WANTS_LINK is not a symbolic link; review it before retrying"
+        fi
+        rm -f -- "$LEGACY_UNIT"
+        [[ -z "$wants_target" ]] || rm -f -- "$LEGACY_WANTS_LINK"
+        log "removed the legacy source-installer systemd unit"
+    else
+        fail "$LEGACY_UNIT is a custom local unit that overrides the packaged service; review and remove it before retrying"
+    fi
+fi
+
+log "host configuration is ready"

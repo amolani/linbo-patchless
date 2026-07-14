@@ -1,0 +1,46 @@
+#!/usr/bin/make -f
+
+export DH_VERBOSE = 1
+export NODE_ENV = production
+export npm_config_audit = false
+export npm_config_fund = false
+export npm_config_update_notifier = false
+
+NODE_BUILD_DIR := $(CURDIR)/debian/.node-build
+PACKAGE_DIR := $(CURDIR)/debian/linbo-patchless
+APP_DIR := $(PACKAGE_DIR)/usr/lib/linbo-patchless
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	rm -rf "$(NODE_BUILD_DIR)"
+	install -d "$(NODE_BUILD_DIR)"
+	cp package.json package-lock.json "$(NODE_BUILD_DIR)/"
+	cd "$(NODE_BUILD_DIR)" && npm ci --omit=dev --omit=optional --no-audit --no-fund
+	node scripts/generate-third-party-notices.js \
+		"$(NODE_BUILD_DIR)/node_modules" \
+		"$(NODE_BUILD_DIR)/THIRD-PARTY-NOTICES.txt"
+
+# The project test suite is executed by CI with development dependencies.
+# Package builds deliberately install only the locked production dependency set.
+override_dh_auto_test:
+	@echo "Skipping upstream tests during binary packaging (run npm run test:ci in CI)."
+
+override_dh_auto_install:
+	dh_auto_install
+	install -d "$(APP_DIR)"
+	cp -a src ui windows "$(APP_DIR)/"
+	install -m 0644 package.json package-lock.json "$(APP_DIR)/"
+	cp -a "$(NODE_BUILD_DIR)/node_modules" "$(APP_DIR)/"
+	install -d "$(PACKAGE_DIR)/usr/share/doc/linbo-patchless"
+	install -m 0644 packaging/README.md \
+		"$(PACKAGE_DIR)/usr/share/doc/linbo-patchless/README.Debian"
+	install -m 0644 "$(NODE_BUILD_DIR)/THIRD-PARTY-NOTICES.txt" \
+		"$(PACKAGE_DIR)/usr/share/doc/linbo-patchless/THIRD-PARTY-NOTICES.txt"
+	install -d "$(PACKAGE_DIR)/usr/sbin"
+	install -m 0755 packaging/configure-host "$(PACKAGE_DIR)/usr/sbin/linbo-patchless-configure"
+
+override_dh_auto_clean:
+	dh_auto_clean
+	rm -rf "$(NODE_BUILD_DIR)"

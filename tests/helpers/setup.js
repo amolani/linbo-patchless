@@ -7,7 +7,6 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
-const TEST_API_KEY = 'test-api-key-for-jest';
 const TEST_PRIVATE_KEY_SYMBOL = Symbol.for('linbo-patchless.test-private-key');
 if (!globalThis[TEST_PRIVATE_KEY_SYMBOL]) {
   globalThis[TEST_PRIVATE_KEY_SYMBOL] = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -28,8 +27,6 @@ function createTestEnv() {
     'LINBO_HWINFO_DIR',
     'LINBO_DEVICES_CSV',
     'HWINFO_STALE_HOURS',
-    'PATCHLESS_API_KEY',
-    'PATCHLESS_API_KEY_FILE',
     'LOG_LEVEL',
     'LOG_PRETTY',
     'NODE_ENV',
@@ -44,6 +41,9 @@ function createTestEnv() {
     'HEALTH_REQUIRE_INVENTORY',
     'SEVEN_ZIP_BIN',
     'CORS_ORIGIN',
+    'PATCHLESS_ALLOWED_HOSTS',
+    'PATCHLESS_ALLOW_PLAINTEXT_REMOTE',
+    'PATCHLESS_HOST',
     'TRUST_PROXY',
   ];
   const previousEnv = Object.fromEntries(managedEnv.map(key => [key, process.env[key]]));
@@ -70,8 +70,6 @@ function createTestEnv() {
   process.env.LINBO_HWINFO_DIR = serverHwinfoDir;
   process.env.LINBO_DEVICES_CSV = devicesCsv;
   process.env.HWINFO_STALE_HOURS = '168';
-  process.env.PATCHLESS_API_KEY = TEST_API_KEY;
-  process.env.PATCHLESS_API_KEY_FILE = path.join(tmpRoot, 'missing-api-key');
   process.env.LOG_LEVEL = 'silent';
   process.env.LOG_PRETTY = 'false';
   process.env.NODE_ENV = 'test';
@@ -88,6 +86,9 @@ function createTestEnv() {
   delete process.env.HEALTH_REQUIRE_INVENTORY;
   delete process.env.SEVEN_ZIP_BIN;
   delete process.env.CORS_ORIGIN;
+  delete process.env.PATCHLESS_ALLOWED_HOSTS;
+  delete process.env.PATCHLESS_ALLOW_PLAINTEXT_REMOTE;
+  delete process.env.PATCHLESS_HOST;
   delete process.env.TRUST_PROXY;
 
   return {
@@ -108,4 +109,4 @@ function createTestEnv() {
   };
 }
 
-module.exports = { createTestEnv, TEST_API_KEY, TEST_PRIVATE_KEY };
+module.exports = { createTestEnv, TEST_PRIVATE_KEY };

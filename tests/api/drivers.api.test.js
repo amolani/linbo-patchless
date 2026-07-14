@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
-const { createTestEnv, TEST_API_KEY } = require('../helpers/setup');
+const { createTestEnv } = require('../helpers/setup');
 
 let env, app, agent;
 
@@ -21,14 +21,16 @@ afterEach(() => {
   env.cleanup();
 });
 
-// Helper for authenticated requests
-const auth = (req) => req.set('X-API-Key', TEST_API_KEY);
+// Keep API request construction readable while ensuring no credentials are
+// attached implicitly by the test suite.
+const apiRequest = request => request;
 
-describe('Authentication', () => {
-  test('GET /health without key returns 200', async () => {
+describe('Unauthenticated API access', () => {
+  test('GET /health without credentials returns 200', async () => {
     const res = await agent.get('/health');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('healthy');
+    expect(res.body.checks).not.toHaveProperty('apiKey');
   });
 
   test('GET /health returns version and uptime', async () => {
@@ -96,32 +98,120 @@ describe('Authentication', () => {
     }));
   });
 
-  test('GET /api/v1/drivers/profiles without key returns 401', async () => {
+  test('GET /api/v1/drivers/profiles works without credentials', async () => {
     const res = await agent.get('/api/v1/drivers/profiles');
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('UNAUTHORIZED');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([]);
   });
 
-  test('GET /api/v1/drivers/profiles with wrong key returns 401', async () => {
-    const res = await agent.get('/api/v1/drivers/profiles')
-      .set('X-API-Key', 'totally-wrong');
-    expect(res.status).toBe(401);
-  });
-
-  test('GET /api/v1/drivers/profiles with correct key returns 200', async () => {
-    const res = auth(agent.get('/api/v1/drivers/profiles'));
-    expect((await res).status).toBe(200);
-  });
-
-  test('unknown protected API route returns structured 404', async () => {
-    const res = await auth(agent.get('/api/v1/does-not-exist'));
+  test('unknown API route returns structured 404 without credentials', async () => {
+    const res = await agent.get('/api/v1/does-not-exist');
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('NOT_FOUND');
   });
 });
 
+describe('Local API security boundary', () => {
+  function rebuildApp() {
+    jest.resetModules();
+    const { createTestApp } = require('../helpers/app');
+    const testApp = createTestApp();
+    app = testApp.app;
+    agent = testApp.agent;
+  }
+
+  test('accepts loopback binds and rejects remote binds unless explicitly acknowledged', () => {
+    const { _testing } = require('../../src/index');
+
+    expect(_testing.validateBindHost('127.0.0.1')).toBe('127.0.0.1');
+    expect(_testing.validateBindHost('127.42.0.1')).toBe('127.42.0.1');
+    expect(_testing.validateBindHost('[::1]')).toBe('::1');
+    expect(_testing.validateBindHost('localhost')).toBe('localhost');
+    expect(() => _testing.validateBindHost('0.0.0.0')).toThrow(/Refusing non-loopback/);
+    expect(() => _testing.validateBindHost('10.0.0.14', 'false')).toThrow(/Refusing non-loopback/);
+    expect(_testing.validateBindHost('0.0.0.0', ' TRUE ')).toBe('0.0.0.0');
+  });
+
+  test('rejects an unconfigured Host header before serving the API', async () => {
+    const res = await agent
+      .get('/api/v1/drivers/profiles')
+      .set('Host', 'attacker.example');
+
+    expect(res.status).toBe(421);
+    expect(res.body.error.code).toBe('HOST_NOT_ALLOWED');
+  });
+
+  test('does not use TRUST_PROXY or forwarded headers as Host trust', async () => {
+    process.env.TRUST_PROXY = '1';
+    rebuildApp();
+
+    const res = await agent
+      .get('/api/v1/drivers/profiles')
+      .set('Host', 'attacker.example')
+      .set('X-Forwarded-Host', 'localhost:3001');
+
+    expect(res.status).toBe(421);
+    expect(res.body.error.code).toBe('HOST_NOT_ALLOWED');
+  });
+
+  test('rejects cross-origin and cross-site browser requests', async () => {
+    const crossOrigin = await agent
+      .post('/api/v1/drivers/create-profile-from-inventory')
+      .set('Host', 'localhost:3001')
+      .set('Origin', 'https://attacker.example')
+      .send({ hostname: 'client01' });
+    expect(crossOrigin.status).toBe(403);
+    expect(crossOrigin.body.error.code).toBe('CROSS_ORIGIN_REQUEST');
+
+    const crossSite = await agent
+      .get('/api/v1/drivers/profiles')
+      .set('Host', 'localhost:3001')
+      .set('Sec-Fetch-Site', 'cross-site');
+    expect(crossSite.status).toBe(403);
+    expect(crossSite.body.error.code).toBe('CROSS_SITE_REQUEST');
+  });
+
+  test('allows a same-origin request through an explicitly configured reverse-proxy host', async () => {
+    process.env.PATCHLESS_ALLOWED_HOSTS = 'drivers.example.internal';
+    rebuildApp();
+
+    const res = await agent
+      .post('/api/v1/drivers/create-profile-from-inventory')
+      .set('Host', 'drivers.example.internal')
+      .set('Origin', 'https://drivers.example.internal')
+      .send({});
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_HOSTNAME');
+  });
+
+  test('uses CORS_ORIGIN as an explicit public origin and Host allowlist', async () => {
+    process.env.CORS_ORIGIN = 'https://drivers.example.internal';
+    rebuildApp();
+
+    const res = await agent
+      .get('/api/v1/drivers/profiles')
+      .set('Host', 'drivers.example.internal')
+      .set('Origin', 'https://drivers.example.internal');
+
+    expect(res.status).toBe(200);
+    expect(res.headers['access-control-allow-origin']).toBe('https://drivers.example.internal');
+  });
+
+  test('does not parse HTML form bodies on JSON API routes', async () => {
+    const res = await agent
+      .post('/api/v1/drivers/create-profile-from-inventory')
+      .set('Host', 'localhost:3001')
+      .type('form')
+      .send({ hostname: 'client01' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_HOSTNAME');
+  });
+});
+
 describe('Security Headers', () => {
-  test('request log serializer never includes authentication headers', () => {
+  test('request log serializer never includes sensitive headers', () => {
     const { _testing } = require('../../src/index');
     const serialized = _testing.serializeRequestForLog({
       id: 'request-1',
@@ -129,8 +219,8 @@ describe('Security Headers', () => {
       url: '/api/v1/drivers/profiles',
       remoteAddress: '10.0.0.1',
       headers: {
-        'x-api-key': 'must-never-be-logged',
         authorization: 'Bearer secret',
+        cookie: 'session=secret',
       },
     });
     expect(serialized).toEqual(expect.objectContaining({
@@ -138,8 +228,8 @@ describe('Security Headers', () => {
       method: 'GET',
       url: '/api/v1/drivers/profiles',
     }));
-    expect(JSON.stringify(serialized)).not.toContain('must-never-be-logged');
     expect(JSON.stringify(serialized)).not.toContain('Bearer secret');
+    expect(JSON.stringify(serialized)).not.toContain('session=secret');
     expect(serialized).not.toHaveProperty('headers');
   });
 
@@ -169,25 +259,25 @@ describe('Security Headers', () => {
 
 describe('Profile CRUD', () => {
   test('GET /profiles returns empty array initially', async () => {
-    const res = await auth(agent.get('/api/v1/drivers/profiles'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/profiles'));
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([]);
   });
 
   test('GET /profiles/:name returns 404 for non-existent profile', async () => {
-    const res = await auth(agent.get('/api/v1/drivers/profiles/nonexistent'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/profiles/nonexistent'));
     expect(res.status).toBe(404);
   });
 
   test('GET /profiles/:name returns 400 for invalid name with special chars', async () => {
     // '..' gets normalized by Express URL parsing, so use a name that
     // passes URL normalization but fails sanitizeName validation
-    const res = await auth(agent.get('/api/v1/drivers/profiles/.hidden-profile'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/profiles/.hidden-profile'));
     expect(res.status).toBe(400);
   });
 
   test('DELETE /profiles/:name returns 404 for non-existent', async () => {
-    const res = await auth(agent.delete('/api/v1/drivers/profiles/nonexistent'));
+    const res = await apiRequest(agent.delete('/api/v1/drivers/profiles/nonexistent'));
     expect(res.status).toBe(404);
   });
 
@@ -199,48 +289,48 @@ describe('Profile CRUD', () => {
       '[match]\nvendor = Dell Inc.\nproduct = Latitude 5520\n');
 
     // List should show it
-    let res = await auth(agent.get('/api/v1/drivers/profiles'));
+    let res = await apiRequest(agent.get('/api/v1/drivers/profiles'));
     expect(res.status).toBe(200);
     expect(res.body.data.length).toBe(1);
     expect(res.body.data[0].name || res.body.data[0].folder).toBe('TestProfile');
 
     // Get details
-    res = await auth(agent.get('/api/v1/drivers/profiles/TestProfile'));
+    res = await apiRequest(agent.get('/api/v1/drivers/profiles/TestProfile'));
     expect(res.status).toBe(200);
     expect(res.body.data.vendor).toBe('Dell Inc.');
 
     // Delete
-    res = await auth(agent.delete('/api/v1/drivers/profiles/TestProfile'));
+    res = await apiRequest(agent.delete('/api/v1/drivers/profiles/TestProfile'));
     expect(res.status).toBe(200);
 
     // Should be gone
-    res = await auth(agent.get('/api/v1/drivers/profiles'));
+    res = await apiRequest(agent.get('/api/v1/drivers/profiles'));
     expect(res.body.data).toEqual([]);
   });
 });
 
 describe('Path traversal protection', () => {
   test('rejects .. in profile name', async () => {
-    const res = await auth(agent.get('/api/v1/drivers/profiles/..%2F..%2Fetc'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/profiles/..%2F..%2Fetc'));
     expect(res.status).toBe(400);
   });
 
   test('rejects absolute path in profile name', async () => {
-    const res = await auth(agent.get('/api/v1/drivers/profiles/%2Fetc%2Fpasswd'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/profiles/%2Fetc%2Fpasswd'));
     expect(res.status).toBe(400);
   });
 });
 
 describe('Input validation', () => {
   test('POST /create-profile rejects invalid IP', async () => {
-    const res = await auth(agent.post('/api/v1/drivers/create-profile'))
+    const res = await apiRequest(agent.post('/api/v1/drivers/create-profile'))
       .send({ hostIp: 'not-an-ip' });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('INVALID_IP');
   });
 
   test('POST /create-profile rejects a public SSH target before connecting', async () => {
-    const res = await auth(agent.post('/api/v1/drivers/create-profile'))
+    const res = await apiRequest(agent.post('/api/v1/drivers/create-profile'))
       .send({ hostIp: '203.0.113.10' });
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('SSH_TARGET_NOT_ALLOWED');
@@ -252,25 +342,25 @@ describe('Input validation', () => {
     fs.mkdirSync(profileDir, { recursive: true });
     fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Test\n');
 
-    const res = await auth(agent.put('/api/v1/drivers/profiles/ValidProfile/match-conf'))
+    const res = await apiRequest(agent.put('/api/v1/drivers/profiles/ValidProfile/match-conf'))
       .send({ content: '' });
     expect(res.status).toBe(400);
   });
 
   test('PUT /profiles/:name/image rejects invalid image name', async () => {
-    const res = await auth(agent.put('/api/v1/drivers/profiles/SomeProfile/image'))
+    const res = await apiRequest(agent.put('/api/v1/drivers/profiles/SomeProfile/image'))
       .send({ image: '../../../etc/passwd' });
     expect(res.status).toBe(400);
   });
 
   test('PUT /profiles/:name/image rejects dotted image basenames', async () => {
-    const res = await auth(agent.put('/api/v1/drivers/profiles/SomeProfile/image'))
+    const res = await apiRequest(agent.put('/api/v1/drivers/profiles/SomeProfile/image'))
       .send({ image: 'win.11' });
     expect(res.status).toBe(400);
   });
 
   test('DELETE /profiles/:name/files rejects missing path', async () => {
-    const res = await auth(agent.delete('/api/v1/drivers/profiles/SomeProfile/files'))
+    const res = await apiRequest(agent.delete('/api/v1/drivers/profiles/SomeProfile/files'))
       .send({});
     expect(res.status).toBe(400);
   });
@@ -284,12 +374,12 @@ describe('File operations', () => {
     fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Test\n');
 
     // Upload a file
-    const res = await auth(agent.post('/api/v1/drivers/profiles/UploadTest/upload'))
+    const res = await apiRequest(agent.post('/api/v1/drivers/profiles/UploadTest/upload'))
       .attach('file', Buffer.from('driver data'), 'test-driver.inf');
     expect(res.status).toBe(201);
 
     // List files
-    const listRes = await auth(agent.get('/api/v1/drivers/profiles/UploadTest/files'));
+    const listRes = await apiRequest(agent.get('/api/v1/drivers/profiles/UploadTest/files'));
     expect(listRes.status).toBe(200);
     const files = listRes.body.data;
     const fileNames = files.map(f => f.name || f.path);
@@ -306,18 +396,18 @@ describe('Match.conf operations', () => {
       '[match]\nvendor = Original\nproduct = Model\n');
 
     // Get
-    let res = await auth(agent.get('/api/v1/drivers/profiles/ConfTest/match-conf'));
+    let res = await apiRequest(agent.get('/api/v1/drivers/profiles/ConfTest/match-conf'));
     expect(res.status).toBe(200);
     expect(res.body.data.vendor).toBe('Original');
 
     // Update
     const newContent = '[match]\nvendor = Updated Corp\nproduct = NewModel\n';
-    res = await auth(agent.put('/api/v1/drivers/profiles/ConfTest/match-conf'))
+    res = await apiRequest(agent.put('/api/v1/drivers/profiles/ConfTest/match-conf'))
       .send({ content: newContent });
     expect(res.status).toBe(200);
 
     // Verify update
-    res = await auth(agent.get('/api/v1/drivers/profiles/ConfTest/match-conf'));
+    res = await apiRequest(agent.get('/api/v1/drivers/profiles/ConfTest/match-conf'));
     expect(res.body.data.vendor).toBe('Updated Corp');
   });
 });
@@ -334,12 +424,12 @@ describe('Image assignment', () => {
     fs.writeFileSync(path.join(env.linboDir, 'images', 'win10-test', 'win10-test.qcow2'), '');
 
     // Assign image
-    let res = await auth(agent.put('/api/v1/drivers/profiles/ImageTest/image'))
+    let res = await apiRequest(agent.put('/api/v1/drivers/profiles/ImageTest/image'))
       .send({ image: 'win10-test' });
     expect(res.status).toBe(200);
 
     // Remove image
-    res = await auth(agent.delete('/api/v1/drivers/profiles/ImageTest/image'));
+    res = await apiRequest(agent.delete('/api/v1/drivers/profiles/ImageTest/image'));
     expect(res.status).toBe(200);
   });
 });
@@ -369,13 +459,13 @@ describe('HWInfo routes', () => {
   }
 
   test('GET /hwinfo/all returns empty array with no cached data', async () => {
-    const res = await auth(agent.get('/api/v1/drivers/hwinfo/all'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/hwinfo/all'));
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([]);
   });
 
   test('GET /hwinfo/:ip rejects invalid IP', async () => {
-    const res = await auth(agent.get('/api/v1/drivers/hwinfo/not-an-ip'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/hwinfo/not-an-ip'));
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
@@ -386,7 +476,7 @@ describe('HWInfo routes', () => {
     fs.writeFileSync(path.join(hwinfoDir, '10.0.0.50.json'),
       JSON.stringify({ ip: '10.0.0.50', vendor: 'Dell', product: 'Test', serial: 'secret' }));
 
-    const res = await auth(agent.get('/api/v1/drivers/hwinfo/10.0.0.50'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/hwinfo/10.0.0.50'));
     expect(res.status).toBe(200);
     expect(res.body.data.vendor).toBe('Dell');
     expect(res.body.data.cached).toBe(true);
@@ -396,7 +486,7 @@ describe('HWInfo routes', () => {
   test('GET /hwinfo/server uses uploaded LINBO inventory and hides MAC addresses', async () => {
     writeServerInventory();
 
-    const res = await auth(agent.get('/api/v1/drivers/hwinfo/server'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/hwinfo/server'));
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveLength(1);
     expect(res.body.data[0]).toEqual(expect.objectContaining({
@@ -410,7 +500,7 @@ describe('HWInfo routes', () => {
     expect(res.body.data[0]).not.toHaveProperty('mac');
     expect(res.body.data[0]).not.toHaveProperty('devices');
 
-    const details = await auth(agent.get('/api/v1/drivers/hwinfo/server?details=true'));
+    const details = await apiRequest(agent.get('/api/v1/drivers/hwinfo/server?details=true'));
     expect(details.status).toBe(200);
     expect(details.body.data[0].devices).toHaveLength(1);
     expect(details.body.data[0]).not.toHaveProperty('mac');
@@ -419,7 +509,7 @@ describe('HWInfo routes', () => {
   test('POST /create-profile-from-inventory creates a DMI profile without live SSH', async () => {
     writeServerInventory('client-02');
 
-    const res = await auth(agent.post('/api/v1/drivers/create-profile-from-inventory'))
+    const res = await apiRequest(agent.post('/api/v1/drivers/create-profile-from-inventory'))
       .send({ hostname: 'client-02' });
     expect(res.status).toBe(201);
     expect(res.body.data).toEqual(expect.objectContaining({
@@ -443,7 +533,7 @@ describe('Available images', () => {
     fs.mkdirSync(imgDir, { recursive: true });
     fs.writeFileSync(path.join(imgDir, 'win11-pc.qcow2'), '');
 
-    const res = await auth(agent.get('/api/v1/drivers/available-images'));
+    const res = await apiRequest(agent.get('/api/v1/drivers/available-images'));
     expect(res.status).toBe(200);
     expect(res.body.data.length).toBeGreaterThanOrEqual(1);
     expect(res.body.data.some(i => i.name === 'win11-pc')).toBe(true);

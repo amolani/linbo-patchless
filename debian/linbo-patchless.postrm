@@ -1,0 +1,40 @@
+#!/bin/sh
+set -e
+
+#DEBHELPER#
+
+if [ "$1" = "purge" ]; then
+    config_dir=/etc/linbo-patchless
+    state_dir=/var/lib/linbo-patchless
+    client_key="$config_dir/client_key"
+    root_public_key=/root/.ssh/id_linbo_patchless.pub
+    public_key_removed=0
+    derived_public_key=
+
+    # Remove the root-side public key only when it is a regular file and can be
+    # proven to belong to the package's retained private key. Never follow
+    # symlinks or remove an unrelated administrator key.
+    if [ -f "$client_key" ] && [ ! -L "$client_key" ] && \
+       [ -f "$root_public_key" ] && [ ! -L "$root_public_key" ]; then
+        derived_public_key="$(mktemp /tmp/linbo-patchless-purge-key.XXXXXX)"
+        if ssh-keygen -y -f "$client_key" > "$derived_public_key" 2>/dev/null && \
+           cmp -s "$derived_public_key" "$root_public_key"; then
+            rm -f -- "$root_public_key"
+            public_key_removed=1
+        fi
+        rm -f -- "$derived_public_key"
+    fi
+
+    rm -rf -- "$config_dir" "$state_dir"
+
+    # Rebuild the client filesystem after withdrawing our authorized key. A
+    # purge must still complete if linuxmuster itself is being removed or its
+    # rebuild command is temporarily unavailable.
+    if [ "$public_key_removed" -eq 1 ] && command -v update-linbofs >/dev/null 2>&1; then
+        if ! update-linbofs; then
+            echo "linbo-patchless: warning: update-linbofs failed during purge" >&2
+        fi
+    fi
+fi
+
+exit 0

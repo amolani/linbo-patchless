@@ -1,0 +1,7 @@
+linbo-patchless (1.0.0) unstable; urgency=medium
+
+  * Initial Debian package for linuxmuster servers.
+  * Bundle locked production Node.js dependencies at package build time.
+  * Configure the LINBO client key, host fingerprint, and filesystem ACLs.
+
+ -- amolani <noreply@github.com>  Tue, 14 Jul 2026 00:00:00 +0200

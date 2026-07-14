@@ -49,7 +49,8 @@ Implementierungsaufwand.
 
 1. Prometheus-Metriken und strukturierter Audit-Log für Profiländerungen.
 2. Backup-/Restore-Kommandos für Profile, Zuordnungen und generierte Hooks.
-3. WebUI-Integration in linuxmuster-webui statt separater Port-/Key-Anmeldung.
+3. WebUI-Integration in linuxmuster-webui mit dessen Anmeldung statt eines
+   separaten Patchless-Ports.
 4. Benachrichtigung bei veralteten Inventaren, fehlgeschlagenen Hook-Syncs und
    nicht signierten bzw. unpassenden Treiberpaketen.
 5. GitHub-Actions auf vollständige Commit-SHAs pinnen und automatisierte,
@@ -67,7 +68,9 @@ Implementierungsaufwand.
 - idempotentes Golden-Image-Bootstrap für einen verifizierten, ACL-geschützten
   SYSTEM-Startup-Task; `!RunOnce` bleibt ausschließlich Kompatibilitätsfallback
 - localhost als sicherer HTTP-Standard und eine nginx-HTTPS-Vorlage
+- reproduzierbares Debian-Paket mit gebündelten Node-Abhängigkeiten und
+  automatisch erzeugtem CI-Artefakt
 - vorbereitete Releases, die als vollständiger Verzeichnisbaum aktiviert und
   bei fehlgeschlagener Readiness zurückgerollt werden
 - vollständiger Profil-/Datei-/Image-Workflow in der Weboberfläche
-- systemd-Härtung, API-Key, Healthchecks, Tests und CI
+- systemd-Härtung, localhost-Sicherheitsgrenze, Healthchecks, Tests und CI

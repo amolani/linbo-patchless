@@ -2,8 +2,9 @@
 
 Der Anwendungsserver lauscht standardmäßig nur auf `127.0.0.1:3001` und
 terminiert selbst kein TLS. Für dauerhaften Remotezugriff sollte ein lokaler
-Reverse-Proxy HTTPS erzwingen. Der API-Key ist weiterhin erforderlich; ein
-vorgeschaltetes SSO oder eine zusätzliche Admin-Authentifizierung ist sinnvoll.
+Reverse-Proxy HTTPS erzwingen. Da die Anwendung keine eigene Anmeldung besitzt,
+muss der Proxy den Zugriff per linuxmuster-SSO/OIDC/LDAP, mTLS oder mindestens
+HTTP Basic Authentication auf Administratoren begrenzen.
 
 Beispiel für nginx:
 
@@ -19,6 +20,9 @@ server {
     client_max_body_size 2g;
 
     location / {
+        auth_basic "LINBO Patchless Administration";
+        auth_basic_user_file /etc/nginx/linbo-patchless.htpasswd;
+
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_request_buffering off;
@@ -39,11 +43,33 @@ server {
 }
 ```
 
+Für das gezeigte Basic-Auth-Beispiel die Passwortdatei einmalig anlegen:
+
+```bash
+sudo apt install apache2-utils
+sudo htpasswd -c /etc/nginx/linbo-patchless.htpasswd <adminname>
+sudo chown root:www-data /etc/nginx/linbo-patchless.htpasswd
+sudo chmod 0640 /etc/nginx/linbo-patchless.htpasswd
+```
+
+An Standorten mit zentraler Anmeldung sollte dieser Block durch die dortige
+SSO-/OIDC- oder LDAP-Integration ersetzt werden. Ein ausschließliches
+Weiterleiten ohne Authentifizierung ist nicht unterstützt.
+
 Wenn nginx auf demselben Host läuft und die Anwendung weiterhin ausschließlich
-an localhost gebunden ist, kann in `/etc/linbo-patchless/env` zusätzlich
-`TRUST_PROXY=1` gesetzt werden. Dadurch gelten Rate-Limits pro ursprünglicher
-Client-IP. Ein beliebiger oder externer Proxy darf nicht auf diese Weise
-vertraut werden.
+an localhost gebunden ist, bleibt `PATCHLESS_HOST=127.0.0.1` unverändert. Da
+nginx den öffentlichen Hostnamen weitergibt, müssen in
+`/etc/linbo-patchless/env` außerdem diese Werte gesetzt werden:
+
+```ini
+PATCHLESS_ALLOWED_HOSTS=linbo-drivers.example.internal
+TRUST_PROXY=1
+```
+
+`TRUST_PROXY=1` sorgt dafür, dass Rate-Limits pro ursprünglicher Client-IP
+gelten. Ein beliebiger oder externer Proxy darf nicht auf diese Weise vertraut
+werden. `PATCHLESS_ALLOWED_HOSTS` akzeptiert keine Wildcards und schützt die
+localhost-API gegen DNS-Rebinding.
 
 Nach Änderung der Konfiguration:
 

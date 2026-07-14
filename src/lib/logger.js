@@ -20,9 +20,7 @@ if (!globalThis[LOGGER_KEY]) {
     level: process.env.LOG_LEVEL || 'info',
     redact: {
       paths: [
-        'req.headers["x-api-key"]',
         'req.headers.authorization',
-        'headers["x-api-key"]',
         'headers.authorization',
       ],
       censor: '[REDACTED]',

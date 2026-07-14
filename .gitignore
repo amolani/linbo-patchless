@@ -3,6 +3,14 @@ node_modules/
 !.env.example
 *.log
 coverage/
+dist/
+debian/.debhelper/
+debian/.node-build/
+debian/linbo-patchless/
+debian/debhelper-build-stamp
+debian/files
+*.buildinfo
+*.changes
 .DS_Store
 .claude/settings.local.json
 .omc/

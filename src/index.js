@@ -15,12 +15,12 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const net = require('net');
 const helmet = require('helmet');
 const cors = require('cors');
 const pinoHttp = require('pino-http');
 const logger = require('./lib/logger');
 const rateLimiter = require('./middleware/rate-limit');
-const auth = require('./middleware/auth');
 
 // Startup reconciliation runs only for the real server process. Imported test
 // apps remain ready by default and can exercise the routine explicitly.
@@ -101,6 +101,153 @@ function canAccess(target, mode) {
 
 const VALID_IMAGE_BASENAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
+function normalizeIpAddress(address) {
+  if (net.isIP(address) !== 6) return address;
+  try {
+    return new URL(`http://[${address}]/`).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  } catch {
+    return address.toLowerCase();
+  }
+}
+
+function normalizeBindHost(host) {
+  if (typeof host !== 'string') return null;
+  let normalized = host.trim();
+  if (!normalized) return null;
+  if (normalized.startsWith('[') && normalized.endsWith(']')) {
+    normalized = normalized.slice(1, -1);
+  }
+  if (/\s|[/\\?#@]/.test(normalized)) return null;
+  if (net.isIP(normalized)) return normalizeIpAddress(normalized);
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(normalized)) return null;
+  return normalized.replace(/\.$/, '').toLowerCase();
+}
+
+function isLoopbackHost(host) {
+  const normalized = normalizeBindHost(host);
+  if (!normalized) return false;
+  if (normalized === 'localhost' || normalized === '::1') return true;
+  return net.isIP(normalized) === 4 && normalized.startsWith('127.');
+}
+
+function validateBindHost(host, allowPlaintextRemote = process.env.PATCHLESS_ALLOW_PLAINTEXT_REMOTE) {
+  const normalized = normalizeBindHost(host);
+  if (!normalized) throw new Error(`Invalid PATCHLESS_HOST value: ${String(host)}`);
+  if (!isLoopbackHost(normalized)
+      && String(allowPlaintextRemote || '').trim().toLowerCase() !== 'true') {
+    throw new Error(
+      `Refusing non-loopback PATCHLESS_HOST=${normalized} without PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true`
+    );
+  }
+  return normalized;
+}
+
+function parseAuthority(authority) {
+  if (typeof authority !== 'string') return null;
+  const value = authority.trim();
+  if (!value || /\s|[/\\?#@]/.test(value)) return null;
+
+  let hostname;
+  let port = '';
+  if (value.startsWith('[')) {
+    const match = value.match(/^\[([^\]]+)\](?::([0-9]{1,5}))?$/);
+    if (!match || net.isIP(match[1]) !== 6) return null;
+    hostname = normalizeIpAddress(match[1]);
+    port = match[2] || '';
+  } else {
+    const parts = value.split(':');
+    if (parts.length > 2) return null;
+    hostname = normalizeBindHost(parts[0]);
+    port = parts[1] || '';
+    if (parts.length === 2 && !/^[0-9]{1,5}$/.test(parts[1])) return null;
+  }
+
+  if (!hostname || (port && (Number(port) < 1 || Number(port) > 65535))) return null;
+  return { hostname, port };
+}
+
+function parseOrigin(origin) {
+  if (typeof origin !== 'string' || !origin.trim() || origin.includes(',')) return null;
+  try {
+    const parsed = new URL(origin.trim());
+    if (!['http:', 'https:'].includes(parsed.protocol)
+        || parsed.username || parsed.password
+        || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+      return null;
+    }
+    const authority = parseAuthority(parsed.host);
+    if (!authority) return null;
+    return { origin: parsed.origin, ...authority };
+  } catch {
+    return null;
+  }
+}
+
+function splitConfigList(value) {
+  return typeof value === 'string'
+    ? value.split(',').map(entry => entry.trim()).filter(Boolean)
+    : [];
+}
+
+function getApiBoundaryConfig(env = process.env) {
+  const origins = new Map();
+  const allowedHostnames = new Set();
+
+  for (const entry of splitConfigList(env.CORS_ORIGIN)) {
+    const parsed = parseOrigin(entry);
+    if (!parsed) continue;
+    origins.set(parsed.origin, parsed);
+    allowedHostnames.add(parsed.hostname);
+  }
+
+  for (const entry of splitConfigList(env.PATCHLESS_ALLOWED_HOSTS)) {
+    const parsedOrigin = parseOrigin(entry);
+    const parsedAuthority = parsedOrigin || parseAuthority(entry);
+    if (parsedAuthority) allowedHostnames.add(parsedAuthority.hostname);
+  }
+
+  return { origins, allowedHostnames };
+}
+
+function sameAuthority(left, right) {
+  if (!left || !right || left.hostname !== right.hostname) return false;
+  if (left.port && right.port) return left.port === right.port;
+  return !left.port && !right.port;
+}
+
+function createApiBoundary(config = getApiBoundaryConfig()) {
+  return function apiBoundary(req, res, next) {
+    const requestAuthority = parseAuthority(req.headers.host);
+    if (!requestAuthority
+        || (!isLoopbackHost(requestAuthority.hostname)
+          && !config.allowedHostnames.has(requestAuthority.hostname))) {
+      return res.status(421).json({
+        error: { code: 'HOST_NOT_ALLOWED', message: 'Request host is not allowed' },
+      });
+    }
+
+    const rawOrigin = req.headers.origin;
+    const origin = rawOrigin === undefined ? null : parseOrigin(rawOrigin);
+    const explicitlyAllowed = Boolean(origin && config.origins.has(origin.origin));
+    const sameOrigin = Boolean(origin && sameAuthority(origin, requestAuthority));
+
+    if (rawOrigin !== undefined && (!origin || (!sameOrigin && !explicitlyAllowed))) {
+      return res.status(403).json({
+        error: { code: 'CROSS_ORIGIN_REQUEST', message: 'Cross-origin API request rejected' },
+      });
+    }
+
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (['cross-site', 'same-site'].includes(fetchSite) && !sameOrigin && !explicitlyAllowed) {
+      return res.status(403).json({
+        error: { code: 'CROSS_SITE_REQUEST', message: 'Cross-site API request rejected' },
+      });
+    }
+
+    return next();
+  };
+}
+
 /**
  * Inspect only native, independently usable qcow2 image directories.
  * Symlinked directories/files and unrelated folders are deliberately ignored.
@@ -153,16 +300,6 @@ function inspectImageDirectoryAccess(imagesDir, access = canAccess) {
   return result;
 }
 
-function apiKeyConfigured() {
-  if (process.env.PATCHLESS_API_KEY?.trim()) return true;
-  const keyFile = process.env.PATCHLESS_API_KEY_FILE || '/etc/linbo-patchless/api-key';
-  try {
-    return fs.readFileSync(keyFile, 'utf8').trim().length > 0;
-  } catch {
-    return false;
-  }
-}
-
 function getInlineCspHashes(htmlFile, tagName) {
   try {
     const html = fs.readFileSync(htmlFile, 'utf8');
@@ -199,6 +336,7 @@ function createApp() {
   const uiFile = path.join(__dirname, '..', 'ui', 'index.html');
   const scriptHashes = getInlineCspHashes(uiFile, 'script');
   const styleHashes = getInlineCspHashes(uiFile, 'style');
+  const apiBoundaryConfig = getApiBoundaryConfig();
 
   if (process.env.TRUST_PROXY) {
     const trustProxy = Number(process.env.TRUST_PROXY);
@@ -265,9 +403,12 @@ function createApp() {
 
   // CORS — default: same-origin only
   app.use(cors({
-    origin: process.env.CORS_ORIGIN || false,
+    origin(origin, callback) {
+      const parsed = parseOrigin(origin);
+      callback(null, Boolean(parsed && apiBoundaryConfig.origins.has(parsed.origin)) && origin);
+    },
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'X-API-Key'],
+    allowedHeaders: ['Content-Type'],
   }));
 
   // Request logging
@@ -291,9 +432,14 @@ function createApp() {
     },
   }));
 
-  // Body parsers
+  // Reject DNS-rebinding and cross-site browser requests before parsing API
+  // bodies. The boundary deliberately does not trust proxy-derived client data;
+  // public reverse-proxy hosts/origins must be configured explicitly.
+  app.use('/api', createApiBoundary(apiBoundaryConfig));
+
+  // JSON is the only non-multipart API body format. Avoid accepting HTML form
+  // submissions implicitly; Multer parses the two upload routes locally.
   app.use(express.json({ limit: '1mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   // Liveness only answers whether the Node process can serve requests.
   app.get('/health/live', (_req, res) => {
@@ -301,7 +447,7 @@ function createApp() {
   });
 
   // Readiness verifies every dependency needed for the core workflow.
-  app.get('/health', (req, res) => {
+  app.get('/health', (_req, res) => {
     const driversBase = process.env.DRIVERS_BASE || '/srv/linbo/drivers';
     const linboDir = process.env.LINBO_DIR || '/srv/linbo';
     const imagesDir = path.join(linboDir, 'images');
@@ -314,7 +460,6 @@ function createApp() {
     const imageDirectoryAccess = inspectImageDirectoryAccess(imagesDir);
 
     const checks = {
-      apiKey: apiKeyConfigured(),
       driversExists: canAccess(driversBase, fs.constants.R_OK | fs.constants.X_OK),
       driversWritable: canAccess(driversBase, fs.constants.W_OK | fs.constants.X_OK),
       imagesExists: canAccess(imagesDir, fs.constants.R_OK | fs.constants.X_OK),
@@ -323,8 +468,7 @@ function createApp() {
       sshReady: sshStatus.ready,
       startupReconciled: startupStatus.ready,
     };
-    const ready = checks.apiKey
-      && checks.driversExists
+    const ready = checks.driversExists
       && checks.driversWritable
       && checks.imagesExists
       && checks.imageDirectoriesWritable
@@ -359,8 +503,7 @@ function createApp() {
   app.use(rateLimiter.global);
 
   // Public, immutable setup helper; it contains no host-specific data or
-  // credentials and must be obtainable before the API key is configured in a
-  // browser. The script verifies the privileged task after registration.
+  // credentials. The script verifies the privileged task after registration.
   app.get('/downloads/Install-LinboPatchlessTask.ps1', (_req, res, next) => {
     const helper = path.join(__dirname, '..', 'windows', 'Install-LinboPatchlessTask.ps1');
     res.download(helper, 'Install-LinboPatchlessTask.ps1', (error) => {
@@ -368,11 +511,11 @@ function createApp() {
     });
   });
 
-  // Serve Mini Web-UI (static, API remains protected).
+  // Serve Mini Web-UI.
   app.use(express.static(path.join(__dirname, '..', 'ui')));
 
-  // API routes — protected by API-Key auth
-  app.use('/api', auth);
+  // API routes. Network exposure is controlled by PATCHLESS_HOST and the
+  // linuxmuster server's firewall/reverse-proxy configuration.
   app.use('/api/v1/drivers', require('./routes/drivers'));
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'API endpoint not found' } });
@@ -399,7 +542,6 @@ function createApp() {
 // Start server only when run directly (not when imported for tests)
 if (require.main === module) {
   const PORT = process.env.PATCHLESS_PORT || 3001;
-  const HOST = process.env.PATCHLESS_HOST || '127.0.0.1';
 
   // Process-level error handlers
   process.on('uncaughtException', (err) => {
@@ -413,14 +555,19 @@ if (require.main === module) {
   });
 
   async function startServer() {
+    const host = validateBindHost(
+      process.env.PATCHLESS_HOST || '127.0.0.1',
+      process.env.PATCHLESS_ALLOW_PLAINTEXT_REMOTE
+    );
+
     // Repair interrupted commits and regenerate persisted companion hooks
     // before accepting another mutation. Failures keep the API available for
     // diagnosis, while readiness remains degraded until the next clean restart.
     await reconcileStartupState();
 
     const app = createApp();
-    const server = app.listen(PORT, HOST, () => {
-      logger.info({ host: HOST, port: PORT }, 'LINBO Patchless Driver Manager started');
+    const server = app.listen(PORT, host, () => {
+      logger.info({ host, port: PORT }, 'LINBO Patchless Driver Manager started');
       logger.info('  UI:     http://localhost:%d/', PORT);
       logger.info('  API:    http://localhost:%d/api/v1/drivers', PORT);
       logger.info('  Health: http://localhost:%d/health', PORT);
@@ -460,5 +607,11 @@ module.exports = {
     inspectImageDirectoryAccess,
     reconcileStartupState,
     startupStatus,
+    validateBindHost,
+    isLoopbackHost,
+    parseAuthority,
+    parseOrigin,
+    getApiBoundaryConfig,
+    createApiBoundary,
   },
 };

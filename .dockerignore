@@ -5,6 +5,10 @@ node_modules
 .claude
 .omc
 coverage
+dist
+debian
+packaging
+scripts
 tests
 *.md
 .env*

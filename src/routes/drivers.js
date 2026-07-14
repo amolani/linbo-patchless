@@ -86,8 +86,6 @@ const imageAssignSchema = z.object({
  *   post:
  *     tags: [Drivers]
  *     summary: Create a driver profile from a LINBO client's DMI data via SSH
- *     security:
- *       - bearerAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -209,8 +207,6 @@ router.post('/create-profile-from-inventory', async (req, res, next) => {
  *   get:
  *     tags: [Drivers]
  *     summary: List available images (subdirectories containing native LINBO image files)
- *     security:
- *       - bearerAuth: []
  *     responses:
  *       200: { description: Array of available image names }
  */
@@ -232,8 +228,6 @@ router.get(
  *   get:
  *     tags: [Drivers]
  *     summary: List all driver profiles (folders containing a match.conf)
- *     security:
- *       - bearerAuth: []
  *     responses:
  *       200: { description: Array of driver profile objects }
  */
@@ -255,8 +249,6 @@ router.get(
  *   get:
  *     tags: [Drivers]
  *     summary: Get match.conf data for a specific driver profile
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -296,8 +288,6 @@ router.get(
  *   delete:
  *     tags: [Drivers]
  *     summary: Delete an entire driver profile folder
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -337,8 +327,6 @@ router.delete(
  *   get:
  *     tags: [Drivers]
  *     summary: List all files in a driver profile (excludes match.conf)
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -379,8 +367,6 @@ router.get(
  *     tags: [Drivers]
  *     summary: Upload a file to a driver profile
  *     description: Accepts multipart/form-data with a "file" field and an optional "path" field for the relative destination path.
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -444,8 +430,6 @@ router.post(
  *     tags: [Drivers]
  *     summary: Extract an uploaded archive into a driver profile
  *     description: Accepts a ZIP, EXE, or 7z archive via multipart/form-data and extracts its contents into the profile folder.
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -518,8 +502,6 @@ router.post(
  *   delete:
  *     tags: [Drivers]
  *     summary: Delete a file from a driver profile
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -577,8 +559,6 @@ router.delete(
  *   get:
  *     tags: [Drivers]
  *     summary: Get match.conf data and raw content for a profile
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -618,8 +598,6 @@ router.get(
  *   put:
  *     tags: [Drivers]
  *     summary: Update match.conf content for a profile
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -677,8 +655,6 @@ router.put(
  *   put:
  *     tags: [Drivers]
  *     summary: Assign an image to a driver profile
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -737,8 +713,6 @@ router.put(
  *   delete:
  *     tags: [Drivers]
  *     summary: Remove image assignment from a driver profile
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: name
@@ -806,8 +780,6 @@ router.get('/hwinfo/server', async (req, res, next) => {
  *   get:
  *     tags: [Drivers]
  *     summary: Return all cached hardware info entries from file cache
- *     security:
- *       - bearerAuth: []
  *     responses:
  *       200: { description: Array of cached hwinfo objects }
  */
@@ -827,8 +799,6 @@ router.get('/hwinfo/all', async (req, res, next) => {
  *     tags: [Drivers]
  *     summary: Get hardware info from a LINBO client (cache-first, live SSH fallback)
  *     description: Returns cached hwinfo if available. Use ?refresh=true to force a live SSH scan.
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: ip

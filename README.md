@@ -24,7 +24,7 @@ INF-Treiber mit `pnputil` als `SYSTEM`.
 - Image-Zuweisung und automatische, atomische `.driverpostsync`-Generierung
 - persistenter SYSTEM-Startup-Task mit protokolliertem, wiederholbarem Installer
 - Bereinigung alter Client-Caches, Treiberziele und alter `RunOnce`-Einträge
-- API-Key-geschützte REST-API und vollständige Weboberfläche
+- localhost-gebundene REST-API und vollständige Weboberfläche
 - gehärteter systemd-Dienst, Readiness-/Liveness-Checks, strukturierte Logs
 - Unit-/API-Tests und GitHub-Actions-CI
 
@@ -72,15 +72,27 @@ beschreibt [docs/WINDOWS-DRIVER-FLOW.md](docs/WINDOWS-DRIVER-FLOW.md).
 - `linuxmuster-linbo7 >= 4.3.33-0` stellt den nativen Hook bereit; serverseitig
   geprüft ist derzeit LINBO/linuxmuster 7.4.5
 - Node.js 20 oder neuer
-- Ubuntu 26.04 für den Host-Installer
+- Ubuntu 26.04 für Host-Paket und Legacy-Installer
 - 7-Zip 25.01 oder neuer für 7z-/EXE-Pakete; ZIP wird intern verarbeitet
 
-Ältere LINBO-Versionen gelten bis zur realen Testmatrix als experimentell. Der
-Installer warnt entsprechend, statt diese Kombination still als geprüft
+Ältere LINBO-Versionen gelten bis zur realen Testmatrix als experimentell. Die
+Host-Konfiguration warnt entsprechend, statt diese Kombination still als geprüft
 auszugeben. Auch für 7.4.5 steht der vollständige End-to-End-Nachweis mit
 echtem Windows-Start, NTFS-ACLs und `pnputil` noch aus. Ubuntu 22.04/24.04
 werden derzeit nicht angeboten, weil ihre Standardpakete keine hinreichend
 neue 7-Zip-Version bereitstellen.
+
+[linuxmuster.net 7.3 basiert offiziell auf Ubuntu 24.04 und LINBO
+4.3](https://docs.linuxmuster.net/de/latest/about/what-is-new.html). Der
+Patchless-Hook ist grundsätzlich ab `linuxmuster-linbo7 4.3.33-0` nutzbar, das
+aktuelle `.deb` ist dort aber bewusst noch nicht installierbar: Ubuntu 24.04
+liefert standardmäßig nur [Node.js
+18](https://packages.ubuntu.com/noble/nodejs) und [7-Zip
+23.01](https://packages.ubuntu.com/noble/7zip). Beides unterschreitet die für
+diesen Dienst festgelegte Laufzeit- bzw. Sicherheitsgrenze. Eine 7.3-Freigabe
+benötigt deshalb einen gepflegten Paketweg für neuere Abhängigkeiten und einen
+realen End-to-End-Test; nur die Betriebssystemprüfung zu entfernen wäre keine
+saubere Unterstützung.
 
 Der reale Pfad und Hook-Ablauf wurden read-only gegen einen frischen
 linuxmuster-/LINBO-7.4.5-Server auf Ubuntu 26.04 geprüft. Verwendet wird:
@@ -98,29 +110,33 @@ Die vollständigen Befunde stehen in
 
 ## Installation
 
-Auf dem linuxmuster-Server:
+Der unterstützte Installationsweg ist das Debian-Paket. Es wird nicht direkt
+ausgeführt, sondern mit APT installiert, damit alle Systemabhängigkeiten
+aufgelöst werden:
 
 ```bash
-sudo ./install.sh
+sudo apt install ./linbo-patchless_1.0.0_all.deb
 ```
 
-Der Installer arbeitet idempotent und:
+Das Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten und
+benötigt während `postinst` keinen Zugriff auf npm. Es:
 
-- installiert die benötigten Systempakete einschließlich `7zz`/`7z` und
-  `innoextract`,
-- installiert reproduzierbar aus `package-lock.json`,
-- erstellt einen eigenen API-Key und einen eigenen Ed25519-Client-Key,
+- installiert die benötigten Systempakete einschließlich `7zz` und
+  `innoextract` über deklarierte Paketabhängigkeiten,
+- erstellt einen eigenen Ed25519-Client-Key,
 - übernimmt dessen Public Key mit `update-linbofs` in den LINBO-Client und
   verifiziert das Key-Material anschließend direkt in `/srv/linbo/linbofs64`,
 - pinnt den gemeinsamen Ed25519-Dropbear-Hostkey der LINBO-Clients,
-- richtet Rechte, ACLs und den systemd-Dienst ein,
-- prüft abschließend `/health`.
+- richtet Benutzer, Konfiguration, Rechte, ACLs und den systemd-Dienst ein,
+- behält Konfiguration und Schlüssel bei Paketupdates bei.
 
-Der API-Key wird absichtlich nicht ausgegeben. Er liegt in:
-
-```text
-/etc/linbo-patchless/api-key
-```
+`install.sh` bleibt vorerst als Entwicklungs- und Migrationsweg bestehen. Für
+reproduzierbare Servertests und Updates soll das `.deb` verwendet werden.
+Beim Wechsel entfernt die Paketkonfiguration ausschließlich die eindeutig
+erkannte alte systemd-Unit aus `/etc/systemd/system`, damit diese den
+Paketdienst nicht überschreibt. Eine unbekannte lokale Unit wird nicht gelöscht,
+sondern führt zu einer klaren Fehlermeldung. Der alte Anwendungsbaum unter
+`/opt/linbo-patchless` bleibt zunächst als Rückfallkopie erhalten.
 
 Der Dienst lauscht sicherheitsbewusst nur auf `http://127.0.0.1:3001/`. Für
 einen einzelnen Administrationszugriff genügt ein SSH-Tunnel:
@@ -132,10 +148,12 @@ ssh -L 3001:127.0.0.1:3001 root@<server>
 Danach ist die Oberfläche lokal unter `http://127.0.0.1:3001/` erreichbar. Für
 den dauerhaften Mehrbenutzerbetrieb ist ein HTTPS-Reverse-Proxy vorgesehen;
 eine gehärtete Vorlage steht in
-[docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md). Der Installer migriert den
-früheren impliziten Wildcard-Bind `0.0.0.0` auf localhost. Eine erneute
-Klartextfreigabe erfordert die bewusste Bestätigung
-`PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true` und wird nicht empfohlen.
+[docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md). Da Patchless selbst keine
+Benutzeranmeldung besitzt, muss dieser Proxy Administratoren authentifizieren.
+Die Installation migriert den früheren impliziten Wildcard-Bind `0.0.0.0` auf
+localhost. Eine erneute Klartextfreigabe erfordert die bewusste Bestätigung
+`PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true` sowie den Namen oder die IP-Adresse in
+`PATCHLESS_ALLOWED_HOSTS` und wird nicht empfohlen.
 
 ## Bedienung
 
@@ -187,13 +205,12 @@ Taskstatus muss deshalb beim Testrollout erneut kontrolliert werden.
 
 ### Treiber verwalten
 
-1. API-Key in der Weboberfläche eingeben.
-2. „Neues Profil“ wählen und einen vorhandenen LINBO-Inventareintrag auswählen.
-3. Treiberpaket hochladen oder entpacken.
-4. `match.conf` prüfen und bei Bedarf mehrere `product`-Zeilen ergänzen.
-5. Das Profil einem Windows-Image zuweisen.
-6. Einen Testclient synchronisieren und anschließend Windows starten.
-7. Clientlog unter `/cache/linbo-driverpostsync.log`, persistentes Windows-Log
+1. „Neues Profil“ wählen und einen vorhandenen LINBO-Inventareintrag auswählen.
+2. Treiberpaket hochladen oder entpacken.
+3. `match.conf` prüfen und bei Bedarf mehrere `product`-Zeilen ergänzen.
+4. Das Profil einem Windows-Image zuweisen.
+5. Einen Testclient synchronisieren und anschließend Windows starten.
+6. Clientlog unter `/cache/linbo-driverpostsync.log`, persistentes Windows-Log
    unter `C:\ProgramData\LINBO-Patchless\driver-install.log` und den
    Gerätemanager prüfen.
 
@@ -216,12 +233,13 @@ wird abgelehnt bzw. auf dem Client sicher übersprungen.
 
 ## Wichtige API-Endpunkte
 
-Alle `/api/*`-Routen benötigen `X-API-Key: <key>`.
+Die API besitzt keine eigene Anmeldung und ist über die Standardbindung nur
+lokal erreichbar. Ein Remote-Proxy muss den Zugriff authentifizieren.
 
 | Methode | Pfad | Zweck |
 |---|---|---|
 | `GET` | `/health/live` | reine Prozess-Liveness |
-| `GET` | `/health` | Readiness mit Pfad-, qcow2-Verzeichnis-, Key- und SSH-Prüfung |
+| `GET` | `/health` | Readiness mit Pfad-, qcow2-Verzeichnis- und SSH-Prüfung |
 | `GET` | `/api/v1/drivers/hwinfo/server` | vorhandene LINBO-Serverinventare |
 | `GET` | `/api/v1/drivers/hwinfo/server?details=true` | Inventare einschließlich PCI-/USB-Details |
 | `POST` | `/api/v1/drivers/create-profile-from-inventory` | Profil aus `{ "hostname": "..." }` |
@@ -238,9 +256,7 @@ Alle `/api/*`-Routen benötigen `X-API-Key: <key>`.
 Beispiel:
 
 ```bash
-KEY="$(sudo cat /etc/linbo-patchless/api-key)"
-curl -H "X-API-Key: $KEY" \
-  http://127.0.0.1:3001/api/v1/drivers/hwinfo/server
+curl http://127.0.0.1:3001/api/v1/drivers/hwinfo/server
 ```
 
 ## Konfiguration
@@ -253,7 +269,8 @@ Besonders wichtig:
 | Variable | Standard/Zweck |
 |---|---|
 | `PATCHLESS_HOST` | `127.0.0.1`; Zugriff per Tunnel oder HTTPS-Proxy |
-| `PATCHLESS_ALLOW_PLAINTEXT_REMOTE` | ausdrückliche Installer-Bestätigung für einen unsicheren Remote-Bind |
+| `PATCHLESS_ALLOW_PLAINTEXT_REMOTE` | ausdrückliche Betreiberbestätigung für einen unsicheren Remote-Bind |
+| `PATCHLESS_ALLOWED_HOSTS` | explizite öffentliche Hostnamen eines lokalen Reverse-Proxys; keine Wildcards |
 | `DRIVERS_BASE` | `/srv/linbo/drivers` |
 | `LINBO_DIR` | `/srv/linbo` |
 | `LINBO_HWINFO_DIR` | `/var/log/linuxmuster/linbo` |
@@ -276,7 +293,8 @@ auf vorhandenen Image-Verzeichnissen benannte ACLs zum atomischen Ersetzen der
 Hookdateien sowie eine vererbte ACL am Image-Root. Wird ein neues Verzeichnis
 mit Modus `0755` angelegt, kann dessen ACL-Maske das vererbte Schreibrecht jedoch
 auf `r-x` begrenzen. `/health` prüft deshalb jedes gültige qcow2-Verzeichnis und
-wird in diesem Fall `degraded`; anschließend den Installer erneut ausführen.
+wird in diesem Fall `degraded`; anschließend
+`sudo linbo-patchless-configure` ausführen.
 Auch Restore oder Austausch von `/srv/linbo/images` kann ACL-Metadaten entfernen.
 
 Profil- und Image-Mutationen werden prozessintern serialisiert. Schlägt das
@@ -310,10 +328,12 @@ npm ci
 npm test
 docker compose config
 docker compose up --build
+./scripts/build-deb.sh
 ```
 
 Details zu Sicherheitsgrenzen stehen in [SECURITY.md](SECURITY.md), priorisierte
-Weiterentwicklungen in [docs/ROADMAP.md](docs/ROADMAP.md).
+Weiterentwicklungen in [docs/ROADMAP.md](docs/ROADMAP.md) und Hinweise zum
+Paketbau in [packaging/README.md](packaging/README.md).
 
 ## Lizenz
 

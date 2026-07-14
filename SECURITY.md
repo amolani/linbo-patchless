@@ -18,11 +18,13 @@ Proof-of-Concept ohne echte Zugangsdaten.
 
 ## Betriebsgrenzen
 
-- Der API-Key erlaubt Änderungen an Treiberprofilen und Image-Hooks. Die API
-  gehört ausschließlich in ein vertrauenswürdiges Admin-Netz oder hinter einen
-  authentifizierten HTTPS-Reverse-Proxy.
-- HTTP verschlüsselt weder API-Key noch Uploads. Der eingebaute Server terminiert
-  bewusst kein TLS. Deshalb bindet der Installer standardmäßig nur
+- Die Anwendung besitzt bewusst keine eigene Benutzeranmeldung. Ihre API kann
+  Treiberprofile, Dateien und Image-Hooks verändern und gehört deshalb nicht
+  direkt in ein Client- oder öffentliches Netz. Der eingebaute Server bindet
+  standardmäßig nur `127.0.0.1`; Remotezugriff erfolgt per administrativem
+  SSH-Tunnel oder über einen **authentifizierenden** HTTPS-Reverse-Proxy.
+- HTTP verschlüsselt Uploads und Verwaltungsdaten nicht. Der eingebaute Server
+  terminiert bewusst kein TLS. Deshalb bindet die Installation standardmäßig nur
   `127.0.0.1`; Remotezugriff erfolgt per SSH-Tunnel oder HTTPS-Reverse-Proxy.
   Alte, implizite `0.0.0.0`-Konfigurationen werden beim Update auf localhost
   migriert, sofern der Betreiber Klartext-Remotezugriff nicht ausdrücklich
@@ -63,5 +65,5 @@ Proof-of-Concept ohne echte Zugangsdaten.
 - Inventardaten können Gerätekennungen enthalten. Die normale API blendet MACs
   aus; API- und Journalzugriff bleiben dennoch schützenswert.
 
-Secrets, private Schlüssel, API-Keys, reale Seriennummern oder vollständige
+Secrets, private Schlüssel, reale Seriennummern oder vollständige
 Schullogs dürfen nicht in Issues, Testfixtures oder Commits gelangen.
