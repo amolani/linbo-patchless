@@ -115,7 +115,7 @@ ausgeführt, sondern mit APT installiert, damit alle Systemabhängigkeiten
 aufgelöst werden:
 
 ```bash
-sudo apt install ./linbo-patchless_1.0.0_all.deb
+sudo apt install ./linbo-patchless_1.0.1_all.deb
 ```
 
 Das Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten und

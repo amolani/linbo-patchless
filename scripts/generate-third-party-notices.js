@@ -14,7 +14,25 @@ if (!modulesDirArg || !outputFileArg) {
 const modulesDir = path.resolve(modulesDirArg);
 const outputFile = path.resolve(outputFileArg);
 const licensePattern = /^(?:licen[cs]e|copying|notice)(?:[._-].*)?$/i;
+const readmePattern = /^readme(?:\..*)?$/i;
 const packages = new Map();
+
+function extractReadmeLicense(contents) {
+  const lines = contents.replace(/\r\n/g, '\n').split('\n');
+  const start = lines.findIndex(line => /^#{1,6}\s+licen[cs]e\s*$/i.test(line.trim()));
+  if (start < 0) return '';
+
+  const level = (lines[start].match(/^#+/) || [''])[0].length;
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const heading = lines[index].match(/^(#{1,6})\s+/);
+    if (heading && heading[1].length <= level) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(start + 1, end).join('\n').trim();
+}
 
 function normalizeLicense(value) {
   if (typeof value === 'string' && value.trim()) return value.trim();
@@ -55,13 +73,29 @@ function visitNodeModules(directory) {
 
     const key = `${metadata.name}@${metadata.version}`;
     if (!packages.has(key)) {
-      const licenseFiles = fs.readdirSync(entryPath, { withFileTypes: true })
+      const packageFiles = fs.readdirSync(entryPath, { withFileTypes: true });
+      const licenseFiles = packageFiles
         .filter(file => file.isFile() && licensePattern.test(file.name))
         .map(file => ({
           name: file.name,
           contents: fs.readFileSync(path.join(entryPath, file.name), 'utf8').trim(),
         }))
         .filter(file => file.contents);
+
+      if (licenseFiles.length === 0) {
+        const readme = packageFiles.find(file => file.isFile() && readmePattern.test(file.name));
+        if (readme) {
+          const licenseSection = extractReadmeLicense(
+            fs.readFileSync(path.join(entryPath, readme.name), 'utf8')
+          );
+          if (licenseSection) {
+            licenseFiles.push({
+              name: `${readme.name} (License section)`,
+              contents: licenseSection,
+            });
+          }
+        }
+      }
 
       packages.set(key, {
         name: metadata.name,

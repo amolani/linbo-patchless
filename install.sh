@@ -262,8 +262,11 @@ if [[ ! -s "$CLIENT_KEY" ]]; then
     ssh-keygen -q -t ed25519 -N '' -C linbo-patchless -f "$CLIENT_KEY"
     log_ok "Dedicated Ed25519 client key generated"
 fi
-chown root:"$SERVICE_GROUP" "$CLIENT_KEY"
-chmod 0640 "$CLIENT_KEY"
+# OpenSSH rejects private keys with any group-readable mode, even when that
+# group is the dedicated service account. Exclusive service ownership lets the
+# unprivileged process read the key while keeping the required 0600 mode.
+chown "$SERVICE_USER":"$SERVICE_GROUP" "$CLIENT_KEY"
+chmod 0600 "$CLIENT_KEY"
 [[ -f "$CLIENT_KEY.pub" ]] && { chown root:root "$CLIENT_KEY.pub"; chmod 0644 "$CLIENT_KEY.pub"; }
 
 install -d -o root -g root -m 0700 /root/.ssh
@@ -388,7 +391,11 @@ read_env_value() {
             value = $0
             sub("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*", "", value)
             sub(/[[:space:]]+$/, "", value)
-            if (value ~ /^\".*\"$/ || value ~ /^\047.*\047$/) {
+            first = substr(value, 1, 1)
+            last = substr(value, length(value), 1)
+            single_quote = sprintf("%c", 39)
+            if ((first == "\"" && last == "\"") ||
+                (first == single_quote && last == single_quote)) {
                 value = substr(value, 2, length(value) - 2)
             }
         }

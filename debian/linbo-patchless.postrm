@@ -16,6 +16,9 @@ if [ "$1" = "purge" ]; then
     # symlinks or remove an unrelated administrator key.
     if [ -f "$client_key" ] && [ ! -L "$client_key" ] && \
        [ -f "$root_public_key" ] && [ ! -L "$root_public_key" ]; then
+        # Repair the mode left by the broken 1.0.0 postinst before asking
+        # OpenSSH to derive the key. The file is removed later in this purge.
+        chmod 0600 "$client_key"
         derived_public_key="$(mktemp /tmp/linbo-patchless-purge-key.XXXXXX)"
         if ssh-keygen -y -f "$client_key" > "$derived_public_key" 2>/dev/null && \
            cmp -s "$derived_public_key" "$root_public_key"; then

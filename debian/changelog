@@ -1,3 +1,14 @@
+linbo-patchless (1.0.1) unstable; urgency=medium
+
+  * Give the service account exclusive ownership of its SSH private key so
+    OpenSSH accepts the key while the unprivileged service can still read it.
+  * Remove non-runtime npm tests, benchmarks, CI metadata, test fixtures, and
+    development-only manifest entries from the binary package.
+  * Parse quoted environment values without awk warnings and document the
+    host configuration helper.
+
+ -- amolani <noreply@github.com>  Tue, 14 Jul 2026 19:45:00 +0200
+
 linbo-patchless (1.0.0) unstable; urgency=medium
 
   * Initial Debian package for linuxmuster servers.

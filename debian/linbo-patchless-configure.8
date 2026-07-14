@@ -1,0 +1,31 @@
+.TH LINBO-PATCHLESS-CONFIGURE 8 "July 2026" "linbo-patchless 1.0.1" "System Administration"
+.SH NAME
+linbo-patchless-configure \- configure LINBO Patchless on a linuxmuster server
+.SH SYNOPSIS
+.B linbo-patchless-configure
+.SH DESCRIPTION
+.B linbo-patchless-configure
+validates the supported linuxmuster and Ubuntu environment, prepares the
+unprivileged service account, creates its dedicated SSH key, embeds the public
+key in linbofs, writes the local service configuration, and applies the ACLs
+needed for driver profiles and LINBO image sidecar hooks.
+.PP
+The command is run automatically by the Debian package maintainer script. It
+is safe to run repeatedly: an unchanged SSH key is not embedded in linbofs a
+second time.
+.SH FILES
+.TP
+.I /etc/linbo-patchless/env
+Service configuration. The HTTP listener defaults to 127.0.0.1:3001.
+.TP
+.I /etc/linbo-patchless/client_key
+Private Ed25519 key owned exclusively by the linbo-patchless service account.
+.TP
+.I /root/.ssh/id_linbo_patchless.pub
+Matching public key embedded in linbofs for LINBO client access.
+.SH EXIT STATUS
+Returns zero after successful configuration and non-zero when a required host
+invariant cannot be established.
+.SH SEE ALSO
+.BR systemctl (1),
+.BR update-linbofs (8)
