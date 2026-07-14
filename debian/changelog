@@ -1,3 +1,10 @@
+linbo-patchless (1.0.3) unstable; urgency=medium
+
+  * Keep same-origin browser API requests on HTTP for deliberate internal LAN
+    deployments instead of rewriting them to an unavailable HTTPS listener.
+
+ -- amolani <noreply@github.com>  Tue, 14 Jul 2026 20:25:00 +0200
+
 linbo-patchless (1.0.2) unstable; urgency=medium
 
   * Redesign the web interface around the hardware, driver, and image workflow.

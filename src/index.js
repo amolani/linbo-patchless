@@ -397,6 +397,11 @@ function createApp() {
         baseUri: ["'none'"],
         frameAncestors: ["'none'"],
         formAction: ["'self'"],
+        // The packaged service can deliberately serve one trusted internal
+        // interface over HTTP. Helmet's default directive would rewrite the
+        // UI's relative fetches to HTTPS even though this service terminates
+        // no TLS, causing every browser API call to fail before reaching us.
+        upgradeInsecureRequests: null,
       },
     },
   }));

@@ -254,6 +254,7 @@ describe('Security Headers', () => {
     expect(csp).toContain("script-src-attr 'none'");
     expect(csp).toContain("style-src-attr 'none'");
     expect(csp).not.toContain("'unsafe-inline'");
+    expect(csp).not.toContain('upgrade-insecure-requests');
   });
 });
 
