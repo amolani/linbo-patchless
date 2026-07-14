@@ -14,7 +14,10 @@ const { z } = require('zod');
 
 const driversService = require('../services/drivers.service');
 const hwinfoScanner = require('../services/hwinfo-scanner.service');
-const redis = require('../lib/redis');
+const serverHwinfo = require('../services/server-hwinfo.service');
+const logger = require('../lib/logger');
+const { upload: uploadLimiter } = require('../middleware/rate-limit');
+const { assertAllowedClientIp } = require('../lib/network');
 
 // =============================================================================
 // Multer Configuration
@@ -23,7 +26,7 @@ const redis = require('../lib/redis');
 const upload = multer({
   dest: path.join(os.tmpdir(), 'linbo-uploads'),
   limits: {
-    fileSize: 2 * 1024 * 1024 * 1024, // 2GB
+    fileSize: 2 * 1024 * 1024 * 1024, // 2GB — driver archives can be large
     files: 1,
   },
 });
@@ -33,8 +36,20 @@ const upload = multer({
  */
 async function cleanupTemp(filePath) {
   if (filePath) {
-    await fs.unlink(filePath).catch(err => console.debug('[Drivers] cleanup: unlink temp file failed:', err.message));
+    await fs.unlink(filePath).catch(err => logger.debug({ err }, 'Temp file cleanup failed'));
   }
+}
+
+function publicHwinfo(entry) {
+  if (!entry || typeof entry !== 'object') return entry;
+  const {
+    serial: _serial,
+    productSerial: _productSerial,
+    mac: _mac,
+    uuid: _uuid,
+    ...safe
+  } = entry;
+  return safe;
 }
 
 // =============================================================================
@@ -42,7 +57,11 @@ async function cleanupTemp(filePath) {
 // =============================================================================
 
 const createProfileSchema = z.object({
-  hostIp: z.string().regex(/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/, 'Invalid IPv4 address'),
+  hostIp: z.string().ip({ version: 'v4' }),
+});
+
+const inventoryProfileSchema = z.object({
+  hostname: z.string().min(1).max(128).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
 });
 
 const fileDeleteSchema = z.object({
@@ -54,7 +73,7 @@ const matchConfUpdateSchema = z.object({
 });
 
 const imageAssignSchema = z.object({
-  image: z.string().min(1).max(100).regex(/^[a-zA-Z0-9._-]+$/),
+  image: z.string().min(1).max(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
 });
 
 // =============================================================================
@@ -104,19 +123,24 @@ router.post(
       const status = result.created ? 201 : 200;
       res.status(status).json({ data: result });
     } catch (error) {
-      if (error.message === 'Command timeout') {
+      if (error.statusCode === 403) {
+        return res.status(403).json({
+          error: { code: error.code || 'SSH_TARGET_NOT_ALLOWED', message: error.message },
+        });
+      }
+      if (error.statusCode === 504 || error.code === 'SSH_TIMEOUT' || error.message === 'Command timeout') {
         return res.status(504).json({
           error: { code: 'SSH_TIMEOUT', message: `SSH timeout connecting to ${req.body.hostIp}` },
         });
       }
       if (error.statusCode === 502) {
         return res.status(502).json({
-          error: { code: 'SSH_FAILED', message: error.message },
+          error: { code: error.code || 'SSH_FAILED', message: error.message },
         });
       }
-      if (error.message && error.message.includes('SSH') || error.message && error.message.includes('Connection')) {
+      if (error.message && (error.message.includes('SSH') || error.message.includes('Connection') || error.message.includes('ECONNREFUSED'))) {
         return res.status(502).json({
-          error: { code: 'SSH_FAILED', message: `SSH connection to ${req.body.hostIp} failed: ${error.message}` },
+          error: { code: 'SSH_FAILED', message: `SSH connection to ${req.body.hostIp} failed` },
         });
       }
       if (error.statusCode === 400) {
@@ -130,11 +154,61 @@ router.post(
 );
 
 /**
+ * Create a profile without live client access, using LINBO's server-side
+ * <hostname>_hwinfo.gz inventory as the authoritative DMI source.
+ */
+router.post('/create-profile-from-inventory', async (req, res, next) => {
+  try {
+    const parsed = inventoryProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: { code: 'INVALID_HOSTNAME', message: 'Invalid inventory hostname', details: parsed.error.issues },
+      });
+    }
+
+    const inventories = await serverHwinfo.listServerHardware({ includeDevices: false });
+    const inventory = inventories.find(entry => (
+      entry.hostname.toLowerCase() === parsed.data.hostname.toLowerCase()
+    ));
+    if (!inventory) {
+      return res.status(404).json({
+        error: { code: 'INVENTORY_NOT_FOUND', message: `No server hardware inventory for ${parsed.data.hostname}` },
+      });
+    }
+    if (!inventory.dmi?.vendor || !inventory.dmi?.product) {
+      return res.status(422).json({
+        error: { code: 'DMI_NOT_AVAILABLE', message: `Inventory for ${inventory.hostname} has no usable DMI data` },
+      });
+    }
+
+    const result = await driversService.createProfileFromDmi(
+      inventory.dmi.vendor,
+      inventory.dmi.product,
+    );
+    res.status(result.created ? 201 : 200).json({
+      data: {
+        ...result,
+        inventory: {
+          hostname: inventory.hostname,
+          capturedAt: inventory.capturedAt,
+          stale: inventory.stale,
+        },
+      },
+    });
+  } catch (error) {
+    if (error.statusCode === 400) {
+      return res.status(400).json({ error: { code: 'INVALID_DMI', message: error.message } });
+    }
+    next(error);
+  }
+});
+
+/**
  * @openapi
  * /drivers/available-images:
  *   get:
  *     tags: [Drivers]
- *     summary: List available images (subdirectories containing .qcow2 files)
+ *     summary: List available images (subdirectories containing native LINBO image files)
  *     security:
  *       - bearerAuth: []
  *     responses:
@@ -334,6 +408,7 @@ router.get(
  */
 router.post(
   '/profiles/:name/upload',
+  uploadLimiter,
   upload.single('file'),
   async (req, res, next) => {
     const tempPath = req.file?.path;
@@ -345,8 +420,7 @@ router.post(
       }
 
       const relPath = req.body.path || req.file.originalname;
-      const buffer = await fs.readFile(tempPath);
-      const result = await driversService.uploadFile(req.params.name, relPath, buffer);
+      const result = await driversService.uploadFileFromPath(req.params.name, relPath, tempPath);
 
       res.status(201).json({ data: result });
     } catch (error) {
@@ -397,6 +471,7 @@ router.post(
  */
 router.post(
   '/profiles/:name/extract',
+  uploadLimiter,
   upload.single('file'),
   async (req, res, next) => {
     const tempPath = req.file?.path;
@@ -417,6 +492,18 @@ router.post(
       }
       if (error.statusCode === 404) {
         return res.status(404).json({ error: { code: 'NOT_FOUND', message: error.message } });
+      }
+      if (error.statusCode === 409) {
+        return res.status(409).json({ error: { code: 'EXTRACTION_IN_PROGRESS', message: error.message } });
+      }
+      if (error.statusCode === 413) {
+        return res.status(413).json({ error: { code: 'ARCHIVE_TOO_LARGE', message: error.message } });
+      }
+      if (error.statusCode === 503) {
+        return res.status(503).json({ error: { code: 'EXTRACTOR_UNAVAILABLE', message: error.message } });
+      }
+      if (error.statusCode === 507) {
+        return res.status(507).json({ error: { code: 'INSUFFICIENT_STORAGE', message: error.message } });
       }
       next(error);
     } finally {
@@ -608,7 +695,7 @@ router.put(
  *             properties:
  *               image:
  *                 type: string
- *                 description: Image name to assign (alphanumeric, dots, hyphens, underscores)
+ *                 description: Image basename to assign (alphanumeric, hyphens, underscores; no dots)
  *                 example: "win10-PC-Raum123"
  *     responses:
  *       200: { description: Image assigned to profile }
@@ -686,53 +773,28 @@ router.delete(
 );
 
 // =============================================================================
-// Hardware Info (cached + live SSH)
+// Hardware Info (file-based cache + live SSH)
 // =============================================================================
 
 /**
- * @openapi
- * /drivers/hwinfo/all:
- *   get:
- *     tags: [Drivers]
- *     summary: Return all cached hardware info entries from Redis
- *     security:
- *       - bearerAuth: []
- *     responses:
- *       200: { description: Array of cached hwinfo objects with MAC addresses }
+ * Read inventories already uploaded by LINBO to the server. Hardware details
+ * are opt-in to keep the normal response compact; MAC addresses are never
+ * returned by this API.
  */
-router.get('/hwinfo/all', async (req, res, next) => {
+router.get('/hwinfo/server', async (req, res, next) => {
   try {
-    const client = redis.getClient();
-    const entries = [];
-
-    await new Promise((resolve, reject) => {
-      const stream = client.scanStream({ match: 'hwinfo:*', count: 100 });
-
-      stream.on('data', async (keys) => {
-        if (keys.length === 0) return;
-        stream.pause();
-        try {
-          for (const key of keys) {
-            const raw = await client.get(key);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              // Extract MAC from key name (hwinfo:AA:BB:CC:DD:EE:FF)
-              const mac = key.substring('hwinfo:'.length);
-              entries.push({ ...parsed, mac });
-            }
-          }
-          stream.resume();
-        } catch (err) {
-          stream.destroy();
-          reject(err);
-        }
+    if (req.query.details !== undefined && !['true', 'false'].includes(req.query.details)) {
+      return res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: 'details must be true or false' },
       });
-
-      stream.on('end', () => resolve());
-      stream.on('error', reject);
-    });
-
-    res.json({ data: entries });
+    }
+    const includeDevices = req.query.details === 'true';
+    const inventories = await serverHwinfo.listServerHardware({ includeDevices });
+    const data = inventories.map(({ mac: _mac, devices = [], ...inventory }) => ({
+      ...inventory,
+      ...(includeDevices ? { devices } : {}),
+    }));
+    res.json({ data });
   } catch (error) {
     next(error);
   }
@@ -740,26 +802,23 @@ router.get('/hwinfo/all', async (req, res, next) => {
 
 /**
  * @openapi
- * /drivers/hwinfo/scan:
- *   post:
+ * /drivers/hwinfo/all:
+ *   get:
  *     tags: [Drivers]
- *     summary: Trigger a background hardware info scan of all online hosts
+ *     summary: Return all cached hardware info entries from file cache
  *     security:
  *       - bearerAuth: []
  *     responses:
- *       200: { description: Scan initiated with summary of hosts scanned }
+ *       200: { description: Array of cached hwinfo objects }
  */
-router.post(
-  '/hwinfo/scan',
-  async (req, res, next) => {
-    try {
-      const result = await hwinfoScanner.scanAllOnline();
-      res.json({ data: result });
-    } catch (error) {
-      next(error);
-    }
+router.get('/hwinfo/all', async (req, res, next) => {
+  try {
+    const entries = await hwinfoScanner.getAllCachedHwinfo();
+    res.json({ data: entries.map(publicHwinfo) });
+  } catch (error) {
+    next(error);
   }
-);
+});
 
 /**
  * @openapi
@@ -789,52 +848,54 @@ router.post(
 router.get('/hwinfo/:ip', async (req, res, next) => {
   try {
     const { ip } = req.params;
-    if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) {
+    if (!z.string().ip({ version: 'v4' }).safeParse(ip).success) {
       return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid IPv4 address' } });
     }
+    assertAllowedClientIp(ip);
 
     const refresh = req.query.refresh === 'true';
 
-    // Look up host MAC from sync cache for caching
-    const client = redis.getClient();
-    let hostMac = null;
-    const macs = await client.smembers('sync:host:index');
-    for (const mac of macs) {
-      const json = await client.get(`sync:host:${mac}`);
-      if (json) {
-        const h = JSON.parse(json);
-        if (h.ip === ip) {
-          hostMac = mac;
-          break;
-        }
-      }
-    }
-
-    // Try cache first (if MAC found and not refreshing)
-    if (hostMac && !refresh) {
-      const cached = await redis.get(hwinfoScanner.HWINFO_KEY_PREFIX + hostMac);
+    // Try file cache first
+    if (!refresh) {
+      const cached = await hwinfoScanner.getCachedHwinfo(ip);
       if (cached) {
-        return res.json({ data: { ...cached, cached: true } });
+        return res.json({ data: { ...publicHwinfo(cached), cached: true } });
       }
     }
 
-    // Live SSH scan
+    // Live SSH scan — read DMI data from client
     const sshService = require('../services/ssh.service');
-    const cmd = hwinfoScanner._buildSshCommand();
-    const result = await sshService.executeCommand(ip, cmd, { timeout: 15000 });
-    const output = result.stdout || result.output || '';
-    const parsed = hwinfoScanner._parseHwinfoOutput(output, ip);
+    const dmiCmd = [
+      'cat /sys/class/dmi/id/sys_vendor 2>/dev/null',
+      'cat /sys/class/dmi/id/product_name 2>/dev/null',
+      'cat /sys/class/dmi/id/board_vendor 2>/dev/null',
+      'cat /sys/class/dmi/id/board_name 2>/dev/null',
+    ].join(' && echo "---" && ');
 
-    // Cache if MAC known
-    if (hostMac) {
-      await redis.set(hwinfoScanner.HWINFO_KEY_PREFIX + hostMac, parsed, hwinfoScanner.HWINFO_TTL);
-    }
+    const result = await sshService.executeWithTimeout(ip, dmiCmd, 15000);
+    const parts = (result.stdout || '').split('---').map(s => s.trim());
+    const parsed = {
+      ip,
+      vendor: parts[0] || '',
+      product: parts[1] || '',
+      boardVendor: parts[2] || '',
+      boardName: parts[3] || '',
+      scannedAt: new Date().toISOString(),
+    };
+
+    // Save to file cache
+    await hwinfoScanner.saveHwinfo(ip, parsed);
 
     res.json({ data: { ...parsed, cached: false } });
   } catch (error) {
-    if (error.message?.includes('ECONNREFUSED') || error.message?.includes('ETIMEDOUT') || error.message?.includes('authentication')) {
+    if (error.statusCode === 403) {
+      return res.status(403).json({
+        error: { code: error.code || 'SSH_TARGET_NOT_ALLOWED', message: error.message },
+      });
+    }
+    if (error.message?.includes('ECONNREFUSED') || error.message?.includes('ETIMEDOUT') || error.message?.includes('authentication') || error.message === 'Command timeout') {
       return res.status(502).json({
-        error: { code: 'SSH_ERROR', message: `Cannot reach client ${req.params.ip}: ${error.message}` },
+        error: { code: 'SSH_ERROR', message: `Cannot reach client ${req.params.ip}` },
       });
     }
     next(error);

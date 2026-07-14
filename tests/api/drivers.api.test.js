@@ -1,0 +1,451 @@
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const { createTestEnv, TEST_API_KEY } = require('../helpers/setup');
+
+let env, app, agent;
+
+beforeEach(() => {
+  env = createTestEnv();
+
+  // Clear module cache so createApp picks up new env
+  jest.resetModules();
+
+  const { createTestApp } = require('../helpers/app');
+  const testApp = createTestApp();
+  app = testApp.app;
+  agent = testApp.agent;
+});
+
+afterEach(() => {
+  env.cleanup();
+});
+
+// Helper for authenticated requests
+const auth = (req) => req.set('X-API-Key', TEST_API_KEY);
+
+describe('Authentication', () => {
+  test('GET /health without key returns 200', async () => {
+    const res = await agent.get('/health');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('healthy');
+  });
+
+  test('GET /health returns version and uptime', async () => {
+    const res = await agent.get('/health');
+    expect(res.body.version).toBeDefined();
+    expect(res.body.uptime).toBeDefined();
+    expect(res.body.timestamp).toBeDefined();
+  });
+
+  test('serves the credential-free Windows SYSTEM-task setup helper', async () => {
+    const res = await agent.get('/downloads/Install-LinboPatchlessTask.ps1');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-disposition']).toContain('Install-LinboPatchlessTask.ps1');
+    expect(Buffer.from(res.body).toString('utf8'))
+      .toContain("Register-ScheduledTask -TaskName $TaskName");
+  });
+
+  test('GET /health checks every valid qcow2 image directory for write access', async () => {
+    const imageDir = path.join(env.imagesDir, 'win-health');
+    fs.mkdirSync(imageDir);
+    fs.writeFileSync(path.join(imageDir, 'win-health.qcow2'), '');
+    const accessSync = jest.spyOn(fs, 'accessSync').mockImplementation((target, mode) => {
+      if (target === imageDir && (mode & fs.constants.W_OK)) {
+        const err = new Error('permission denied');
+        err.code = 'EACCES';
+        throw err;
+      }
+      return undefined;
+    });
+
+    try {
+      const res = await agent.get('/health');
+      expect(res.status).toBe(503);
+      expect(res.body.checks.imageDirectoriesWritable).toBe(false);
+      expect(res.body.linbo.imageDirectories).toEqual(expect.objectContaining({
+        checked: 1,
+        writable: 0,
+        allWritable: false,
+        unwritable: ['win-health'],
+      }));
+    } finally {
+      accessSync.mockRestore();
+    }
+  });
+
+  test('GET /health/live is a dependency-independent liveness check', async () => {
+    process.env.SSH_STRICT_HOST_KEY = 'true';
+    delete process.env.SSH_HOST_FINGERPRINT;
+    const res = await agent.get('/health/live');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('alive');
+  });
+
+  test('GET /health reports degraded when strict SSH has no fingerprint', async () => {
+    process.env.SSH_STRICT_HOST_KEY = 'true';
+    delete process.env.SSH_HOST_FINGERPRINT;
+    delete process.env.SSH_HOST_FINGERPRINTS;
+    const res = await agent.get('/health');
+    expect(res.status).toBe(503);
+    expect(res.body.ready).toBe(false);
+    expect(res.body.ssh).toEqual(expect.objectContaining({
+      strictHostKey: true,
+      fingerprintConfigured: false,
+      ready: false,
+    }));
+  });
+
+  test('GET /api/v1/drivers/profiles without key returns 401', async () => {
+    const res = await agent.get('/api/v1/drivers/profiles');
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  test('GET /api/v1/drivers/profiles with wrong key returns 401', async () => {
+    const res = await agent.get('/api/v1/drivers/profiles')
+      .set('X-API-Key', 'totally-wrong');
+    expect(res.status).toBe(401);
+  });
+
+  test('GET /api/v1/drivers/profiles with correct key returns 200', async () => {
+    const res = auth(agent.get('/api/v1/drivers/profiles'));
+    expect((await res).status).toBe(200);
+  });
+
+  test('unknown protected API route returns structured 404', async () => {
+    const res = await auth(agent.get('/api/v1/does-not-exist'));
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+  });
+});
+
+describe('Security Headers', () => {
+  test('request log serializer never includes authentication headers', () => {
+    const { _testing } = require('../../src/index');
+    const serialized = _testing.serializeRequestForLog({
+      id: 'request-1',
+      method: 'GET',
+      url: '/api/v1/drivers/profiles',
+      remoteAddress: '10.0.0.1',
+      headers: {
+        'x-api-key': 'must-never-be-logged',
+        authorization: 'Bearer secret',
+      },
+    });
+    expect(serialized).toEqual(expect.objectContaining({
+      id: 'request-1',
+      method: 'GET',
+      url: '/api/v1/drivers/profiles',
+    }));
+    expect(JSON.stringify(serialized)).not.toContain('must-never-be-logged');
+    expect(JSON.stringify(serialized)).not.toContain('Bearer secret');
+    expect(serialized).not.toHaveProperty('headers');
+  });
+
+  test('response includes security headers', async () => {
+    const res = await agent.get('/health');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['x-frame-options']).toBeDefined();
+  });
+
+  test('rejects unsafe incoming request IDs before copying them to a response header', async () => {
+    const unsafe = 'contains spaces';
+    const res = await agent.get('/health/live').set('X-Request-ID', unsafe);
+    expect(res.status).toBe(200);
+    expect(res.headers['x-request-id']).not.toBe(unsafe);
+    expect(res.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/i);
+  });
+
+  test('UI CSP uses hashes and forbids inline script/style attributes', async () => {
+    const res = await agent.get('/');
+    const csp = res.headers['content-security-policy'];
+    expect(csp).toContain("script-src 'self' 'sha256-");
+    expect(csp).toContain("script-src-attr 'none'");
+    expect(csp).toContain("style-src-attr 'none'");
+    expect(csp).not.toContain("'unsafe-inline'");
+  });
+});
+
+describe('Profile CRUD', () => {
+  test('GET /profiles returns empty array initially', async () => {
+    const res = await auth(agent.get('/api/v1/drivers/profiles'));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([]);
+  });
+
+  test('GET /profiles/:name returns 404 for non-existent profile', async () => {
+    const res = await auth(agent.get('/api/v1/drivers/profiles/nonexistent'));
+    expect(res.status).toBe(404);
+  });
+
+  test('GET /profiles/:name returns 400 for invalid name with special chars', async () => {
+    // '..' gets normalized by Express URL parsing, so use a name that
+    // passes URL normalization but fails sanitizeName validation
+    const res = await auth(agent.get('/api/v1/drivers/profiles/.hidden-profile'));
+    expect(res.status).toBe(400);
+  });
+
+  test('DELETE /profiles/:name returns 404 for non-existent', async () => {
+    const res = await auth(agent.delete('/api/v1/drivers/profiles/nonexistent'));
+    expect(res.status).toBe(404);
+  });
+
+  test('full lifecycle: create profile manually, list, get, delete', async () => {
+    // Create a profile directory with match.conf manually
+    const profileDir = path.join(env.driversBase, 'TestProfile');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(path.join(profileDir, 'match.conf'),
+      '[match]\nvendor = Dell Inc.\nproduct = Latitude 5520\n');
+
+    // List should show it
+    let res = await auth(agent.get('/api/v1/drivers/profiles'));
+    expect(res.status).toBe(200);
+    expect(res.body.data.length).toBe(1);
+    expect(res.body.data[0].name || res.body.data[0].folder).toBe('TestProfile');
+
+    // Get details
+    res = await auth(agent.get('/api/v1/drivers/profiles/TestProfile'));
+    expect(res.status).toBe(200);
+    expect(res.body.data.vendor).toBe('Dell Inc.');
+
+    // Delete
+    res = await auth(agent.delete('/api/v1/drivers/profiles/TestProfile'));
+    expect(res.status).toBe(200);
+
+    // Should be gone
+    res = await auth(agent.get('/api/v1/drivers/profiles'));
+    expect(res.body.data).toEqual([]);
+  });
+});
+
+describe('Path traversal protection', () => {
+  test('rejects .. in profile name', async () => {
+    const res = await auth(agent.get('/api/v1/drivers/profiles/..%2F..%2Fetc'));
+    expect(res.status).toBe(400);
+  });
+
+  test('rejects absolute path in profile name', async () => {
+    const res = await auth(agent.get('/api/v1/drivers/profiles/%2Fetc%2Fpasswd'));
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('Input validation', () => {
+  test('POST /create-profile rejects invalid IP', async () => {
+    const res = await auth(agent.post('/api/v1/drivers/create-profile'))
+      .send({ hostIp: 'not-an-ip' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_IP');
+  });
+
+  test('POST /create-profile rejects a public SSH target before connecting', async () => {
+    const res = await auth(agent.post('/api/v1/drivers/create-profile'))
+      .send({ hostIp: '203.0.113.10' });
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('SSH_TARGET_NOT_ALLOWED');
+  });
+
+  test('PUT /profiles/:name/match-conf rejects empty content', async () => {
+    // Create profile first
+    const profileDir = path.join(env.driversBase, 'ValidProfile');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Test\n');
+
+    const res = await auth(agent.put('/api/v1/drivers/profiles/ValidProfile/match-conf'))
+      .send({ content: '' });
+    expect(res.status).toBe(400);
+  });
+
+  test('PUT /profiles/:name/image rejects invalid image name', async () => {
+    const res = await auth(agent.put('/api/v1/drivers/profiles/SomeProfile/image'))
+      .send({ image: '../../../etc/passwd' });
+    expect(res.status).toBe(400);
+  });
+
+  test('PUT /profiles/:name/image rejects dotted image basenames', async () => {
+    const res = await auth(agent.put('/api/v1/drivers/profiles/SomeProfile/image'))
+      .send({ image: 'win.11' });
+    expect(res.status).toBe(400);
+  });
+
+  test('DELETE /profiles/:name/files rejects missing path', async () => {
+    const res = await auth(agent.delete('/api/v1/drivers/profiles/SomeProfile/files'))
+      .send({});
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('File operations', () => {
+  test('upload and list files in profile', async () => {
+    // Create profile
+    const profileDir = path.join(env.driversBase, 'UploadTest');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Test\n');
+
+    // Upload a file
+    const res = await auth(agent.post('/api/v1/drivers/profiles/UploadTest/upload'))
+      .attach('file', Buffer.from('driver data'), 'test-driver.inf');
+    expect(res.status).toBe(201);
+
+    // List files
+    const listRes = await auth(agent.get('/api/v1/drivers/profiles/UploadTest/files'));
+    expect(listRes.status).toBe(200);
+    const files = listRes.body.data;
+    const fileNames = files.map(f => f.name || f.path);
+    expect(fileNames).toContain('test-driver.inf');
+  });
+});
+
+describe('Match.conf operations', () => {
+  test('get and update match.conf', async () => {
+    // Create profile
+    const profileDir = path.join(env.driversBase, 'ConfTest');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(path.join(profileDir, 'match.conf'),
+      '[match]\nvendor = Original\nproduct = Model\n');
+
+    // Get
+    let res = await auth(agent.get('/api/v1/drivers/profiles/ConfTest/match-conf'));
+    expect(res.status).toBe(200);
+    expect(res.body.data.vendor).toBe('Original');
+
+    // Update
+    const newContent = '[match]\nvendor = Updated Corp\nproduct = NewModel\n';
+    res = await auth(agent.put('/api/v1/drivers/profiles/ConfTest/match-conf'))
+      .send({ content: newContent });
+    expect(res.status).toBe(200);
+
+    // Verify update
+    res = await auth(agent.get('/api/v1/drivers/profiles/ConfTest/match-conf'));
+    expect(res.body.data.vendor).toBe('Updated Corp');
+  });
+});
+
+describe('Image assignment', () => {
+  test('assign and remove image', async () => {
+    // Create profile and image dir
+    const profileDir = path.join(env.driversBase, 'ImageTest');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Test\n');
+
+    // Create a fake image directory with qcow2
+    fs.mkdirSync(path.join(env.linboDir, 'images', 'win10-test'), { recursive: true });
+    fs.writeFileSync(path.join(env.linboDir, 'images', 'win10-test', 'win10-test.qcow2'), '');
+
+    // Assign image
+    let res = await auth(agent.put('/api/v1/drivers/profiles/ImageTest/image'))
+      .send({ image: 'win10-test' });
+    expect(res.status).toBe(200);
+
+    // Remove image
+    res = await auth(agent.delete('/api/v1/drivers/profiles/ImageTest/image'));
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('HWInfo routes', () => {
+  function writeServerInventory(hostname = 'client-01') {
+    const content = [
+      'type 0x01 [0x0100]: 01 1b 00 01',
+      '  str1: "Dell Inc."',
+      '  str2: "Latitude 5520"',
+      '  str3: "1.0"',
+      '',
+      '17: PCI 00.0: network controller',
+      '  Hardware Class: network',
+      '  Vendor: pci 0x8086 "Intel Corporation"',
+      '  Device: pci 0x15f3 "Ethernet Controller"',
+      '',
+    ].join('\n');
+    fs.writeFileSync(
+      path.join(env.serverHwinfoDir, `${hostname}_hwinfo.gz`),
+      zlib.gzipSync(content),
+    );
+    fs.writeFileSync(
+      env.devicesCsv,
+      `room-1;${hostname};win11;aa:bb:cc:dd:ee:ff;10.0.0.50;;;;\n`,
+    );
+  }
+
+  test('GET /hwinfo/all returns empty array with no cached data', async () => {
+    const res = await auth(agent.get('/api/v1/drivers/hwinfo/all'));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([]);
+  });
+
+  test('GET /hwinfo/:ip rejects invalid IP', async () => {
+    const res = await auth(agent.get('/api/v1/drivers/hwinfo/not-an-ip'));
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  test('GET /hwinfo/:ip returns cached data if available', async () => {
+    // Write a fake hwinfo cache file into the HWINFO_DIR set by createTestEnv
+    const hwinfoDir = process.env.HWINFO_DIR;
+    fs.writeFileSync(path.join(hwinfoDir, '10.0.0.50.json'),
+      JSON.stringify({ ip: '10.0.0.50', vendor: 'Dell', product: 'Test', serial: 'secret' }));
+
+    const res = await auth(agent.get('/api/v1/drivers/hwinfo/10.0.0.50'));
+    expect(res.status).toBe(200);
+    expect(res.body.data.vendor).toBe('Dell');
+    expect(res.body.data.cached).toBe(true);
+    expect(res.body.data).not.toHaveProperty('serial');
+  });
+
+  test('GET /hwinfo/server uses uploaded LINBO inventory and hides MAC addresses', async () => {
+    writeServerInventory();
+
+    const res = await auth(agent.get('/api/v1/drivers/hwinfo/server'));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0]).toEqual(expect.objectContaining({
+      hostname: 'client-01',
+      room: 'room-1',
+      group: 'win11',
+      ip: '10.0.0.50',
+      deviceCount: 1,
+      dmi: expect.objectContaining({ vendor: 'Dell Inc.', product: 'Latitude 5520' }),
+    }));
+    expect(res.body.data[0]).not.toHaveProperty('mac');
+    expect(res.body.data[0]).not.toHaveProperty('devices');
+
+    const details = await auth(agent.get('/api/v1/drivers/hwinfo/server?details=true'));
+    expect(details.status).toBe(200);
+    expect(details.body.data[0].devices).toHaveLength(1);
+    expect(details.body.data[0]).not.toHaveProperty('mac');
+  });
+
+  test('POST /create-profile-from-inventory creates a DMI profile without live SSH', async () => {
+    writeServerInventory('client-02');
+
+    const res = await auth(agent.post('/api/v1/drivers/create-profile-from-inventory'))
+      .send({ hostname: 'client-02' });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toEqual(expect.objectContaining({
+      created: true,
+      folder: 'Dell_Inc._Latitude_5520',
+      vendor: 'Dell Inc.',
+      product: 'Latitude 5520',
+      inventory: expect.objectContaining({ hostname: 'client-02' }),
+    }));
+    expect(fs.readFileSync(
+      path.join(env.driversBase, 'Dell_Inc._Latitude_5520', 'match.conf'),
+      'utf8',
+    )).toContain('product = Latitude 5520');
+  });
+});
+
+describe('Available images', () => {
+  test('GET /available-images returns images', async () => {
+    // Create image dirs
+    const imgDir = path.join(env.linboDir, 'images', 'win11-pc');
+    fs.mkdirSync(imgDir, { recursive: true });
+    fs.writeFileSync(path.join(imgDir, 'win11-pc.qcow2'), '');
+
+    const res = await auth(agent.get('/api/v1/drivers/available-images'));
+    expect(res.status).toBe(200);
+    expect(res.body.data.length).toBeGreaterThanOrEqual(1);
+    expect(res.body.data.some(i => i.name === 'win11-pc')).toBe(true);
+  });
+});
