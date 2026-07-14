@@ -6,182 +6,1142 @@
   <title>LINBO Patchless — Treiber Manager</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #1a1a2e; color: #e0e0e0; min-height: 100vh; }
-    .header { background: #16213e; padding: 1rem 2rem; border-bottom: 2px solid #0f3460; display: flex; align-items: center; gap: 1rem; }
+    .header { background: #16213e; padding: 1rem 2rem; border-bottom: 2px solid #0f3460; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
     .header h1 { font-size: 1.4rem; color: #e94560; }
-    .header span { color: #888; font-size: 0.9rem; }
+    .header .subtitle { color: #888; font-size: 0.9rem; }
+    .header .spacer { flex: 1; }
     .container { max-width: 1200px; margin: 0 auto; padding: 2rem; }
     .card { background: #16213e; border-radius: 8px; padding: 1.5rem; margin-bottom: 1rem; border: 1px solid #0f3460; }
-    .card h2 { color: #e94560; margin-bottom: 1rem; font-size: 1.1rem; }
-    .btn { padding: 0.5rem 1rem; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9rem; transition: background 0.2s; }
+    .card h2, .panel h3 { color: #e94560; font-size: 1.1rem; }
+    .card-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .card-header h2 { margin: 0; }
+    .btn { padding: 0.5rem 1rem; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9rem; transition: background 0.2s, opacity 0.2s; }
+    .btn:disabled { cursor: wait; opacity: 0.55; }
     .btn-primary { background: #e94560; color: white; }
-    .btn-primary:hover { background: #c73652; }
+    .btn-primary:hover:not(:disabled) { background: #c73652; }
     .btn-secondary { background: #0f3460; color: #e0e0e0; }
-    .btn-secondary:hover { background: #1a4a8a; }
+    .btn-secondary:hover:not(:disabled) { background: #1a4a8a; }
     .btn-danger { background: #d32f2f; color: white; }
-    .btn-danger:hover { background: #b71c1c; }
-    .input { padding: 0.5rem; border: 1px solid #0f3460; border-radius: 4px; background: #1a1a2e; color: #e0e0e0; font-size: 0.9rem; }
-    .input:focus { outline: none; border-color: #e94560; }
+    .btn-danger:hover:not(:disabled) { background: #b71c1c; }
+    .btn-sm { padding: 0.3rem 0.6rem; font-size: 0.8rem; }
+    .input { padding: 0.55rem; border: 1px solid #0f3460; border-radius: 4px; background: #1a1a2e; color: #e0e0e0; font-size: 0.9rem; }
+    .input:focus { outline: none; border-color: #e94560; box-shadow: 0 0 0 2px rgba(233,69,96,0.15); }
+    .input:disabled { opacity: 0.65; }
+    textarea.input { width: 100%; min-height: 190px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; line-height: 1.45; }
+    select.input { min-width: 260px; max-width: 100%; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { text-align: left; padding: 0.75rem; border-bottom: 1px solid #0f3460; }
+    th, td { text-align: left; padding: 0.75rem; border-bottom: 1px solid #0f3460; vertical-align: middle; }
     th { color: #e94560; font-weight: 600; }
-    .badge { display: inline-block; padding: 0.2rem 0.5rem; border-radius: 3px; font-size: 0.8rem; }
+    tbody tr.selected { background: rgba(15,52,96,0.5); }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    .badge { display: inline-block; padding: 0.2rem 0.5rem; border-radius: 3px; font-size: 0.8rem; white-space: nowrap; }
     .badge-green { background: #1b5e20; color: #a5d6a7; }
     .badge-blue { background: #0d47a1; color: #90caf9; }
-    .badge-gray { background: #333; color: #999; }
+    .badge-gray { background: #333; color: #bbb; }
+    .badge-red { background: #7f1d1d; color: #fecaca; }
     .status { display: flex; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
-    .status-item { background: #0f3460; padding: 0.5rem 1rem; border-radius: 4px; }
-    .status-item .label { font-size: 0.75rem; color: #888; }
-    .status-item .value { font-size: 1.1rem; font-weight: 600; }
-    .actions { display: flex; gap: 0.5rem; }
-    .empty { color: #666; padding: 2rem; text-align: center; }
-    .modal-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 100; align-items: center; justify-content: center; }
-    .modal-overlay.active { display: flex; }
-    .modal { background: #16213e; border-radius: 8px; padding: 2rem; min-width: 400px; max-width: 600px; border: 1px solid #0f3460; }
-    .modal h3 { color: #e94560; margin-bottom: 1rem; }
+    .status-item { background: #0f3460; padding: 0.5rem 1rem; border-radius: 4px; min-width: 130px; }
+    .status-item .label { font-size: 0.75rem; color: #aaa; }
+    .status-item .value { font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+    .actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+    .actions-top { margin-top: 0.8rem; }
+    .actions-end { justify-content: flex-end; margin-top: 1rem; }
+    .empty { color: #888; padding: 2rem; text-align: center; }
+    .notice { margin-bottom: 1rem; padding: 0.8rem 1rem; border-radius: 5px; border: 1px solid transparent; white-space: pre-wrap; }
+    .notice-info { background: #0d3a5f; border-color: #1e6091; color: #bfdbfe; }
+    .notice-success { background: #173f24; border-color: #2e7d32; color: #c8e6c9; }
+    .notice-error { background: #4a181d; border-color: #b71c1c; color: #ffcdd2; }
+    .setup-note { line-height: 1.55; }
+    .setup-note a { color: #bfdbfe; font-weight: 600; }
+    .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+    .panel { background: #111c35; border: 1px solid #0f3460; border-radius: 6px; padding: 1rem; }
+    .panel-spaced { margin-bottom: 1rem; }
+    .panel h3 { margin-bottom: 0.9rem; }
+    .summary { color: #aaa; font-size: 0.9rem; line-height: 1.6; margin-bottom: 1rem; overflow-wrap: anywhere; }
+    .summary strong { color: #e0e0e0; }
     .form-group { margin-bottom: 1rem; }
-    .form-group label { display: block; margin-bottom: 0.3rem; color: #aaa; font-size: 0.85rem; }
+    .form-group label { display: block; margin-bottom: 0.35rem; color: #bbb; font-size: 0.85rem; }
     .form-group .input { width: 100%; }
-    #log { background: #0a0a1a; padding: 1rem; border-radius: 4px; font-family: monospace; font-size: 0.85rem; max-height: 200px; overflow-y: auto; white-space: pre-wrap; }
+    .help { color: #888; font-size: 0.8rem; margin-top: 0.35rem; line-height: 1.4; }
+    .help-error { color: #ef9a9a; }
+    .split-actions { display: flex; align-items: flex-end; gap: 0.5rem; flex-wrap: wrap; }
+    .split-actions .grow { flex: 1 1 260px; }
+    .file-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.84rem; overflow-wrap: anywhere; }
+    .muted { color: #888; }
+    .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 100; align-items: center; justify-content: center; padding: 1rem; }
+    .modal-overlay.active { display: flex; }
+    #keyModal { z-index: 110; }
+    .modal { background: #16213e; border-radius: 8px; padding: 2rem; width: min(100%, 600px); border: 1px solid #0f3460; box-shadow: 0 20px 60px rgba(0,0,0,0.4); }
+    .modal h3 { color: #e94560; margin-bottom: 1rem; }
+    .check-row { display: flex; gap: 0.5rem; align-items: center; color: #bbb; font-size: 0.85rem; }
+    .separator { border: 0; border-top: 1px solid #0f3460; margin: 1rem 0; }
+    #log { background: #0a0a1a; padding: 1rem; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85rem; max-height: 220px; min-height: 70px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (max-width: 800px) {
+      .container { padding: 1rem; }
+      .header { padding: 1rem; }
+      .detail-grid { grid-template-columns: 1fr; }
+      .card { padding: 1rem; }
+      th, td { padding: 0.55rem; }
+    }
   </style>
 </head>
 <body>
-  <div class="header">
+  <header class="header">
     <h1>LINBO Patchless</h1>
-    <span>Treiber Manager</span>
-  </div>
+    <span class="subtitle">Treiber Manager</span>
+    <div class="spacer"></div>
+    <span class="badge badge-gray" id="authState">API-Key fehlt</span>
+    <button class="btn btn-secondary btn-sm" id="keyButton" type="button">API-Key</button>
+  </header>
 
-  <div class="container">
-    <div class="status" id="status"></div>
+  <main class="container">
+    <div class="notice notice-info" id="notice" role="status" aria-live="polite" hidden></div>
+    <aside class="notice notice-info setup-note">
+      Für eine vollständig automatische Installation muss im Windows-Masterimage einmalig der
+      <a href="/downloads/Install-LinboPatchlessTask.ps1" download>geprüfte SYSTEM-Starttask</a>
+      als Administrator eingerichtet und das Image anschließend neu aufgenommen werden.
+      Ohne diesen Task bleibt nur der Fallback beim nächsten Administrator-Login.
+    </aside>
+    <div class="status" id="status" aria-live="polite"></div>
 
-    <div class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-        <h2>Treiber-Profile</h2>
+    <section class="card" aria-labelledby="profilesHeading">
+      <div class="card-header">
+        <h2 id="profilesHeading">Treiber-Profile</h2>
         <div class="actions">
-          <button class="btn btn-primary" onclick="showScanModal()">+ Neues Profil (HWInfo Scan)</button>
-          <button class="btn btn-secondary" onclick="loadProfiles()">Aktualisieren</button>
+          <button class="btn btn-primary" id="scanButton" type="button">+ Neues Profil</button>
+          <button class="btn btn-secondary" id="refreshButton" type="button">Aktualisieren</button>
         </div>
       </div>
-      <table>
-        <thead><tr><th>Profil</th><th>Vendor</th><th>Product</th><th>Dateien</th><th>Image</th><th>Aktionen</th></tr></thead>
-        <tbody id="profiles"></tbody>
-      </table>
-    </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Profil</th><th>Hardware</th><th>Treiber</th><th>Image</th><th>Aktionen</th></tr>
+          </thead>
+          <tbody id="profiles"></tbody>
+        </table>
+      </div>
+    </section>
 
-    <div class="card">
-      <h2>Log</h2>
-      <div id="log">Bereit.</div>
+    <section class="card" id="profileDetail" aria-labelledby="detailHeading" hidden>
+      <div class="card-header">
+        <h2 id="detailHeading">Profil</h2>
+        <div class="actions">
+          <button class="btn btn-secondary btn-sm" id="detailRefreshButton" type="button">Profil aktualisieren</button>
+          <button class="btn btn-secondary btn-sm" id="detailCloseButton" type="button">Schließen</button>
+        </div>
+      </div>
+      <div class="summary" id="profileSummary"></div>
+
+      <div class="detail-grid">
+        <section class="panel" aria-labelledby="imageHeading">
+          <h3 id="imageHeading">Image-Zuweisung</h3>
+          <form id="imageForm">
+            <div class="form-group">
+              <label for="imageSelect">Verfügbares LINBO-Image</label>
+              <select class="input" id="imageSelect"></select>
+              <div class="help" id="imageHelp">Die Zuweisung erzeugt bzw. aktualisiert das .driverpostsync des Images.</div>
+            </div>
+            <div class="actions">
+              <button class="btn btn-primary" id="assignImageButton" type="submit">Zuweisen</button>
+              <button class="btn btn-danger" id="removeImageButton" type="button">Zuweisung entfernen</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel" aria-labelledby="transferHeading">
+          <h3 id="transferHeading">Treiber hinzufügen</h3>
+          <form id="uploadForm">
+            <div class="form-group">
+              <label for="driverFile">Einzelne Treiberdatei hochladen</label>
+              <input class="input" id="driverFile" type="file" required>
+            </div>
+            <div class="form-group">
+              <label for="driverPath">Zielpfad im Profil (optional)</label>
+              <input class="input" id="driverPath" type="text" maxlength="1024" placeholder="z. B. Netzwerk/treiber.inf">
+              <div class="help">Leer lassen, um den ursprünglichen Dateinamen zu verwenden.</div>
+            </div>
+            <button class="btn btn-primary" id="uploadButton" type="submit">Datei hochladen</button>
+          </form>
+          <hr class="separator">
+          <form id="extractForm">
+            <div class="form-group">
+              <label for="archiveFile">Treiberpaket entpacken</label>
+              <input class="input" id="archiveFile" type="file" accept=".zip,.7z,.exe,application/zip,application/x-7z-compressed" required>
+              <div class="help">Unterstützt ZIP, 7z und selbstentpackende EXE-Dateien.</div>
+            </div>
+            <button class="btn btn-primary" id="extractButton" type="submit">Archiv entpacken</button>
+          </form>
+        </section>
+      </div>
+
+      <section class="panel panel-spaced" aria-labelledby="matchHeading">
+        <div class="card-header">
+          <h3 id="matchHeading">match.conf</h3>
+          <span class="help" id="matchCounter">0 / 10240 Zeichen</span>
+        </div>
+        <textarea class="input" id="matchConf" maxlength="10240" spellcheck="false" aria-describedby="matchHelp"></textarea>
+        <div class="help" id="matchHelp">Im Abschnitt [match] sind vendor und ein oder mehrere product-Einträge möglich.</div>
+        <div class="actions actions-top">
+          <button class="btn btn-primary" id="saveMatchButton" type="button">match.conf speichern</button>
+          <button class="btn btn-secondary" id="reloadMatchButton" type="button">Neu laden</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="filesHeading">
+        <div class="card-header">
+          <h3 id="filesHeading">Dateien im Profil</h3>
+          <button class="btn btn-secondary btn-sm" id="filesRefreshButton" type="button">Dateiliste aktualisieren</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Pfad</th><th>Typ</th><th>Größe</th><th>Aktion</th></tr></thead>
+            <tbody id="files"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="card" aria-labelledby="logHeading">
+      <div class="card-header">
+        <h2 id="logHeading">Log</h2>
+        <button class="btn btn-secondary btn-sm" id="clearLogButton" type="button">Leeren</button>
+      </div>
+      <div id="log" role="log" aria-live="polite">Bereit.</div>
+    </section>
+  </main>
+
+  <div class="modal-overlay" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalHeading" aria-hidden="true">
+    <div class="modal">
+      <h3 id="keyModalHeading">API-Key eingeben</h3>
+      <form id="keyForm">
+        <div class="form-group">
+          <label for="apiKeyInput">API-Key</label>
+          <input class="input" id="apiKeyInput" type="password" autocomplete="off" placeholder="API-Key eingeben">
+        </div>
+        <label class="check-row">
+          <input id="rememberKey" type="checkbox">
+          Auf diesem Browser dauerhaft speichern
+        </label>
+        <div class="help" id="keyHelp">Ohne Häkchen bleibt der Key nur bis zum Schließen des Browser-Tabs gespeichert. Die Oberfläche sollte nur über HTTPS oder ein vertrauenswürdiges Admin-Netz verwendet werden.</div>
+        <div class="actions actions-end">
+          <button class="btn btn-secondary" id="keyCancelButton" type="button">Abbrechen</button>
+          <button class="btn btn-danger" id="keyRemoveButton" type="button">Key entfernen</button>
+          <button class="btn btn-primary" type="submit">Übernehmen</button>
+        </div>
+      </form>
     </div>
   </div>
 
-  <!-- Scan Modal -->
-  <div class="modal-overlay" id="scanModal">
+  <div class="modal-overlay" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanModalHeading" aria-hidden="true">
     <div class="modal">
-      <h3>HWInfo Scan — Neues Profil</h3>
-      <div class="form-group">
-        <label>IP des LINBO Clients (muss online sein)</label>
-        <input class="input" id="scanIp" placeholder="z.B. 10.40.0.105" />
-      </div>
-      <div class="actions" style="justify-content:flex-end; margin-top:1rem;">
-        <button class="btn btn-secondary" onclick="closeScanModal()">Abbrechen</button>
-        <button class="btn btn-primary" onclick="doScan()">Scannen</button>
-      </div>
+      <h3 id="scanModalHeading">HWInfo Scan — Neues Profil</h3>
+      <form id="scanForm">
+        <div class="form-group">
+          <label for="inventoryHost">LINBO-Serverinventar</label>
+          <select class="input" id="inventoryHost" disabled>
+            <option value="">Inventar wird geladen …</option>
+          </select>
+          <div class="help" id="inventoryHelp">LINBO lädt Hardwaredaten beim ersten Start bzw. nach einem Cache-Neuaufbau selbst zum Server.</div>
+          <div class="actions actions-top">
+            <button class="btn btn-primary" id="inventoryCreateButton" type="button" disabled>Aus Inventar erstellen</button>
+            <button class="btn btn-secondary" id="inventoryRefreshButton" type="button">Inventar neu laden</button>
+          </div>
+        </div>
+        <hr class="separator">
+        <div class="form-group">
+          <label for="scanIp">Live-SSH-Fallback: IP des gestarteten LINBO-Clients</label>
+          <input class="input" id="scanIp" inputmode="decimal" autocomplete="off" placeholder="z. B. 10.0.0.105" required>
+          <div class="help">Nur verwenden, wenn kein passendes Serverinventar vorliegt. Der Zielbereich und der LINBO-Hostkey werden serverseitig geprüft.</div>
+        </div>
+        <div class="actions actions-end">
+          <button class="btn btn-secondary" id="scanCancelButton" type="button">Abbrechen</button>
+          <button class="btn btn-primary" id="scanSubmitButton" type="submit">Scannen und Profil erstellen</button>
+        </div>
+      </form>
     </div>
   </div>
 
   <script>
-    const API = '/api/v1/drivers';
-    const log = (msg) => { const el = document.getElementById('log'); el.textContent += '\n' + new Date().toLocaleTimeString() + ' ' + msg; el.scrollTop = el.scrollHeight; };
+    'use strict';
 
-    async function api(path, opts = {}) {
-      const res = await fetch(API + path, { headers: { 'Content-Type': 'application/json' }, ...opts });
-      return res.json();
+    const API = '/api/v1/drivers';
+    const STORAGE_KEY = 'patchless-api-key';
+    const state = {
+      profiles: [],
+      images: [],
+      inventories: [],
+      imagesLoaded: false,
+      selectedName: null,
+      detailRequest: 0,
+      volatileApiKey: '',
+      logLines: ['Bereit.'],
+    };
+
+    const byId = (id) => document.getElementById(id);
+
+    function makeElement(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function makeButton(text, className, handler) {
+      const button = makeElement('button', className, text);
+      button.type = 'button';
+      button.addEventListener('click', handler);
+      return button;
+    }
+
+    function storageGet(storage) {
+      try { return storage.getItem(STORAGE_KEY) || ''; } catch (_) { return ''; }
+    }
+
+    function storageSet(storage, value) {
+      try {
+        if (value) storage.setItem(STORAGE_KEY, value);
+        else storage.removeItem(STORAGE_KEY);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function getApiKey() {
+      return state.volatileApiKey || storageGet(sessionStorage) || storageGet(localStorage);
+    }
+
+    function setApiKey(key, persistent) {
+      state.volatileApiKey = key;
+      storageSet(sessionStorage, '');
+      storageSet(localStorage, '');
+      if (!key) return;
+      const stored = storageSet(persistent ? localStorage : sessionStorage, key);
+      if (stored) state.volatileApiKey = '';
+    }
+
+    function updateAuthState(rejected = false) {
+      const hasKey = Boolean(getApiKey());
+      const badge = byId('authState');
+      badge.textContent = rejected ? 'API-Key abgelehnt' : (hasKey ? 'API-Key gesetzt' : 'API-Key fehlt');
+      badge.className = 'badge ' + (rejected ? 'badge-red' : (hasKey ? 'badge-green' : 'badge-gray'));
+    }
+
+    function setModal(modal, open) {
+      modal.classList.toggle('active', open);
+      modal.setAttribute('aria-hidden', open ? 'false' : 'true');
+    }
+
+    function showKeyModal(message) {
+      const sessionKey = storageGet(sessionStorage);
+      const localKey = storageGet(localStorage);
+      byId('apiKeyInput').value = getApiKey();
+      byId('rememberKey').checked = Boolean(localKey && !sessionKey);
+      byId('keyHelp').textContent = message || 'Ohne Häkchen bleibt der Key nur bis zum Schließen des Browser-Tabs gespeichert. Die Oberfläche sollte nur über HTTPS oder ein vertrauenswürdiges Admin-Netz verwendet werden.';
+      setModal(byId('keyModal'), true);
+      window.setTimeout(() => byId('apiKeyInput').focus(), 0);
+    }
+
+    function closeKeyModal() { setModal(byId('keyModal'), false); }
+    async function showScanModal() {
+      setModal(byId('scanModal'), true);
+      await loadServerInventories();
+      window.setTimeout(() => {
+        if (!byId('inventoryHost').disabled) byId('inventoryHost').focus();
+        else byId('scanIp').focus();
+      }, 0);
+    }
+    function closeScanModal() { setModal(byId('scanModal'), false); }
+
+    function log(message) {
+      const timestamp = new Date().toLocaleTimeString();
+      state.logLines.push(timestamp + ' ' + String(message));
+      if (state.logLines.length > 120) state.logLines.splice(0, state.logLines.length - 120);
+      const target = byId('log');
+      target.textContent = state.logLines.join('\n');
+      target.scrollTop = target.scrollHeight;
+    }
+
+    let noticeTimer = null;
+    function showNotice(message, type = 'info', sticky = false) {
+      const target = byId('notice');
+      target.textContent = String(message);
+      target.className = 'notice notice-' + type;
+      target.hidden = false;
+      if (noticeTimer) window.clearTimeout(noticeTimer);
+      if (!sticky && type !== 'error') {
+        noticeTimer = window.setTimeout(() => { target.hidden = true; }, 7000);
+      }
+    }
+
+    class ApiError extends Error {
+      constructor(message, status, code, details) {
+        super(message);
+        this.name = 'ApiError';
+        this.status = status;
+        this.code = code || '';
+        this.details = details;
+      }
+    }
+
+    async function decodeResponse(response) {
+      const text = await response.text();
+      if (!text) return null;
+      try { return JSON.parse(text); } catch (_) {
+        throw new ApiError('Der Server hat keine gültige JSON-Antwort geliefert.', response.status, 'INVALID_RESPONSE');
+      }
+    }
+
+    async function apiData(path, options = {}) {
+      const headers = new Headers(options.headers || {});
+      const key = getApiKey();
+      if (key) headers.set('X-API-Key', key);
+      if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+
+      let response;
+      try {
+        response = await fetch(API + path, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
+      } catch (error) {
+        throw new ApiError('Der Server ist nicht erreichbar: ' + error.message, 0, 'NETWORK_ERROR');
+      }
+
+      const payload = await decodeResponse(response);
+      if (!response.ok || (payload && payload.error)) {
+        const remote = payload && payload.error ? payload.error : {};
+        const error = new ApiError(remote.message || response.statusText || 'API-Anfrage fehlgeschlagen', response.status, remote.code, remote.details);
+        if (response.status === 401) {
+          updateAuthState(true);
+          showKeyModal('Der API-Key fehlt oder wurde vom Server abgelehnt. Bitte einen gültigen Key eingeben.');
+        }
+        throw error;
+      }
+      updateAuthState();
+      return payload ? payload.data : null;
+    }
+
+    function friendlyError(error) {
+      if (!(error instanceof ApiError)) return error && error.message ? error.message : String(error);
+      if (error.status === 0) return error.message;
+      if (error.status === 401) return 'API-Key fehlt oder ist ungültig.';
+      if (error.status === 403) return 'Zugriff verweigert: ' + error.message;
+      if (error.status === 404) return 'Nicht gefunden: ' + error.message;
+      if (error.status === 409) return 'Konflikt: ' + error.message;
+      if (error.status === 413) return 'Die hochgeladene Datei ist zu groß.';
+      if (error.status === 429) return 'Zu viele Anfragen. Bitte kurz warten und erneut versuchen.';
+      if (error.status === 502 || error.status === 504) return 'Der LINBO-Client ist per SSH nicht erreichbar: ' + error.message;
+      if (error.status === 503 && error.code === 'NO_API_KEY') return 'Auf dem Server ist noch kein API-Key konfiguriert.';
+      if (error.status >= 500) return 'Serverfehler: ' + error.message;
+      return error.message + (error.code ? ' (' + error.code + ')' : '');
+    }
+
+    function reportError(context, error) {
+      const message = context + ': ' + friendlyError(error);
+      showNotice(message, 'error', true);
+      log('FEHLER — ' + message);
+    }
+
+    async function withBusy(button, busyText, operation) {
+      const oldText = button.textContent;
+      button.disabled = true;
+      button.textContent = busyText;
+      try { return await operation(); } finally {
+        button.disabled = false;
+        button.textContent = oldText;
+      }
+    }
+
+    function formatBytes(value) {
+      const bytes = Number(value);
+      if (!Number.isFinite(bytes) || bytes < 0) return '–';
+      if (bytes < 1024) return bytes + ' B';
+      const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+      let current = bytes / 1024;
+      let index = 0;
+      while (current >= 1024 && index < units.length - 1) { current /= 1024; index += 1; }
+      return current.toLocaleString('de-DE', { maximumFractionDigits: current < 10 ? 2 : 1 }) + ' ' + units[index];
+    }
+
+    function setTableMessage(tbody, columns, message) {
+      const row = document.createElement('tr');
+      const cell = makeElement('td', 'empty', message);
+      cell.colSpan = columns;
+      row.appendChild(cell);
+      tbody.replaceChildren(row);
+    }
+
+    function addStatusItem(container, label, value) {
+      const item = makeElement('div', 'status-item');
+      item.append(makeElement('div', 'label', label), makeElement('div', 'value', value));
+      container.appendChild(item);
     }
 
     async function loadStatus() {
+      const container = byId('status');
+      container.replaceChildren();
+      addStatusItem(container, 'Service', 'Prüfe …');
       try {
-        const health = await (await fetch('/health')).json();
-        document.getElementById('status').innerHTML = `
-          <div class="status-item"><div class="label">Service</div><div class="value">${health.status}</div></div>
-          <div class="status-item"><div class="label">Treiber-Pfad</div><div class="value">${health.drivers.base}</div></div>
-          <div class="status-item"><div class="label">LINBO</div><div class="value">${health.linbo.exists ? 'OK' : 'Fehlt'}</div></div>
-        `;
-      } catch(e) { log('Status-Fehler: ' + e.message); }
+        const response = await fetch('/health', { cache: 'no-store', credentials: 'same-origin' });
+        const health = await decodeResponse(response);
+        if (!health || (response.status >= 400 && response.status !== 503)) {
+          throw new ApiError('Healthcheck fehlgeschlagen', response.status, 'HEALTH_FAILED');
+        }
+        container.replaceChildren();
+        const pathsReady = Boolean(health && health.drivers && health.drivers.exists && health.linbo && health.linbo.exists);
+        addStatusItem(container, 'Service', health.ready && pathsReady ? 'Bereit' : 'Nicht bereit');
+        addStatusItem(container, 'Version', health && health.version ? health.version : '–');
+        addStatusItem(container, 'Treiber-Pfad', health && health.drivers ? health.drivers.base : '–');
+        addStatusItem(container, 'LINBO', health && health.linbo && health.linbo.exists ? 'OK' : 'Pfad fehlt');
+        addStatusItem(container, 'Inventar', health && health.inventory && health.inventory.readable ? 'Lesbar' : 'Nicht lesbar');
+        addStatusItem(container, 'SSH-Key', health && health.ssh && health.ssh.keyLoaded ? 'Geladen' : 'Fehlt');
+      } catch (error) {
+        container.replaceChildren();
+        addStatusItem(container, 'Service', 'Nicht erreichbar');
+        reportError('Status konnte nicht geladen werden', error);
+      }
     }
 
-    async function loadProfiles() {
+    function profileName(profile) {
+      return String((profile && (profile.folder || profile.name)) || '');
+    }
+
+    function renderProfiles() {
+      const tbody = byId('profiles');
+      if (!state.profiles.length) {
+        setTableMessage(tbody, 5, 'Keine Profile vorhanden. Starte einen HWInfo-Scan, um ein Profil zu erstellen.');
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
+      for (const profile of state.profiles) {
+        const name = profileName(profile);
+        if (!name) continue;
+        const row = document.createElement('tr');
+        if (name === state.selectedName) row.classList.add('selected');
+
+        const nameCell = document.createElement('td');
+        nameCell.appendChild(makeElement('strong', '', name));
+
+        const hardwareCell = document.createElement('td');
+        hardwareCell.appendChild(makeElement('div', '', profile.vendor || '–'));
+        hardwareCell.appendChild(makeElement('div', 'muted', profile.product || '–'));
+
+        const filesCell = document.createElement('td');
+        const count = Number.isFinite(Number(profile.fileCount)) ? Number(profile.fileCount) : 0;
+        filesCell.appendChild(makeElement('span', 'badge badge-blue', count + ' Dateien · ' + formatBytes(profile.totalSize)));
+
+        const imageCell = document.createElement('td');
+        imageCell.appendChild(makeElement('span', profile.image ? 'badge badge-green' : 'badge badge-gray', profile.image || 'nicht zugewiesen'));
+
+        const actionCell = makeElement('td', 'actions');
+        actionCell.appendChild(makeButton('Öffnen', 'btn btn-secondary btn-sm', () => openProfile(name)));
+        actionCell.appendChild(makeButton('Löschen', 'btn btn-danger btn-sm', () => deleteProfile(name)));
+
+        row.append(nameCell, hardwareCell, filesCell, imageCell, actionCell);
+        fragment.appendChild(row);
+      }
+      tbody.replaceChildren(fragment);
+    }
+
+    async function fetchProfiles() {
+      const profiles = await apiData('/profiles');
+      state.profiles = Array.isArray(profiles) ? profiles : [];
+      if (state.selectedName && !state.profiles.some((profile) => profileName(profile) === state.selectedName)) {
+        closeProfile();
+      }
+      renderProfiles();
+      return state.profiles;
+    }
+
+    function renderImageSelect(currentImage) {
+      const select = byId('imageSelect');
+      const placeholder = makeElement('option', '', state.images.length ? 'Image auswählen …' : 'Keine LINBO-Images gefunden');
+      placeholder.value = '';
+      select.replaceChildren(placeholder);
+
+      let currentFound = false;
+      for (const image of state.images) {
+        const name = String(image && image.name || '');
+        if (!name) continue;
+        const label = image.filename ? name + ' (' + image.filename + ')' : name;
+        const option = makeElement('option', '', label);
+        option.value = name;
+        select.appendChild(option);
+        if (name === currentImage) currentFound = true;
+      }
+      if (currentImage && !currentFound) {
+        const option = makeElement('option', '', currentImage + ' (zugewiesen, derzeit nicht gefunden)');
+        option.value = currentImage;
+        select.appendChild(option);
+      }
+      select.value = currentImage || '';
+      syncImageButtons();
+    }
+
+    async function fetchImages() {
+      const images = await apiData('/available-images');
+      state.images = Array.isArray(images) ? images.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'de')) : [];
+      state.imagesLoaded = true;
+      const selected = state.profiles.find((profile) => profileName(profile) === state.selectedName);
+      renderImageSelect(selected && selected.image ? String(selected.image) : '');
+      return state.images;
+    }
+
+    function renderProfileSummary(profile, match) {
+      const summary = byId('profileSummary');
+      summary.replaceChildren();
+      const vendor = match && match.vendor !== undefined ? match.vendor : profile && profile.vendor;
+      const products = match && Array.isArray(match.products) ? match.products.join(', ') : profile && profile.product;
+      const parts = [
+        ['Profil: ', state.selectedName || '–'],
+        ['Hersteller: ', vendor || '–'],
+        ['Produkt: ', products || '–'],
+        ['Image: ', profile && profile.image ? profile.image : 'nicht zugewiesen'],
+      ];
+      parts.forEach((part, index) => {
+        const wrapper = document.createElement('span');
+        wrapper.append(makeElement('strong', '', part[0]), document.createTextNode(String(part[1])));
+        summary.appendChild(wrapper);
+        if (index < parts.length - 1) summary.appendChild(document.createTextNode(' · '));
+      });
+    }
+
+    function updateMatchCounter() {
+      byId('matchCounter').textContent = byId('matchConf').value.length + ' / 10240 Zeichen';
+    }
+
+    function renderFiles(files) {
+      const tbody = byId('files');
+      const entries = Array.isArray(files) ? files.slice().sort((a, b) => String(a.path).localeCompare(String(b.path), 'de')) : [];
+      if (!entries.length) {
+        setTableMessage(tbody, 4, 'Noch keine Treiberdateien vorhanden.');
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
+      for (const file of entries) {
+        const path = String(file && (file.path || file.name) || '');
+        if (!path) continue;
+        const row = document.createElement('tr');
+        const pathCell = makeElement('td', 'file-path', path);
+        const typeCell = makeElement('td', '', file.isDirectory ? 'Ordner' : (path === 'image.conf' ? 'Metadatei' : 'Datei'));
+        const sizeCell = makeElement('td', '', file.isDirectory ? '–' : formatBytes(file.size));
+        const actionCell = document.createElement('td');
+        if (!file.isDirectory && path !== 'image.conf' && path !== 'match.conf' && path !== '.extracting') {
+          actionCell.appendChild(makeButton('Löschen', 'btn btn-danger btn-sm', () => deleteFile(path)));
+        } else {
+          actionCell.appendChild(makeElement('span', 'muted', 'geschützt'));
+        }
+        row.append(pathCell, typeCell, sizeCell, actionCell);
+        fragment.appendChild(row);
+      }
+      tbody.replaceChildren(fragment);
+    }
+
+    function syncImageButtons() {
+      const profile = state.profiles.find((entry) => profileName(entry) === state.selectedName);
+      const current = profile && profile.image ? String(profile.image) : '';
+      byId('assignImageButton').disabled = !state.selectedName || !byId('imageSelect').value;
+      byId('removeImageButton').disabled = !state.selectedName || !current;
+    }
+
+    async function loadMatchConf(name, requestToken) {
       try {
-        const data = await api('/profiles');
-        const profiles = data.data || [];
-        const tbody = document.getElementById('profiles');
-        if (profiles.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="6" class="empty">Keine Profile. Starte einen HWInfo Scan um ein Profil zu erstellen.</td></tr>';
+        const match = await apiData('/profiles/' + encodeURIComponent(name) + '/match-conf');
+        if (requestToken !== state.detailRequest || name !== state.selectedName) return;
+        byId('matchConf').value = match && typeof match.raw === 'string' ? match.raw : '';
+        byId('matchConf').disabled = false;
+        byId('saveMatchButton').disabled = false;
+        byId('matchHelp').textContent = 'Im Abschnitt [match] sind vendor und ein oder mehrere product-Einträge möglich.';
+        byId('matchHelp').className = 'help';
+        updateMatchCounter();
+        const profile = state.profiles.find((entry) => profileName(entry) === name);
+        renderProfileSummary(profile, match);
+      } catch (error) {
+        if (requestToken !== state.detailRequest || name !== state.selectedName) return;
+        byId('matchConf').value = '';
+        byId('matchConf').disabled = true;
+        byId('saveMatchButton').disabled = true;
+        byId('matchHelp').textContent = friendlyError(error);
+        byId('matchHelp').className = 'help help-error';
+        updateMatchCounter();
+        reportError('match.conf konnte nicht geladen werden', error);
+      }
+    }
+
+    async function loadFiles(name, requestToken = state.detailRequest) {
+      setTableMessage(byId('files'), 4, 'Lade Dateien …');
+      try {
+        const files = await apiData('/profiles/' + encodeURIComponent(name) + '/files');
+        if (requestToken !== state.detailRequest || name !== state.selectedName) return;
+        renderFiles(files);
+      } catch (error) {
+        if (requestToken !== state.detailRequest || name !== state.selectedName) return;
+        setTableMessage(byId('files'), 4, 'Dateiliste konnte nicht geladen werden: ' + friendlyError(error));
+        reportError('Dateiliste konnte nicht geladen werden', error);
+      }
+    }
+
+    async function loadProfileDetails(name) {
+      if (!name || name !== state.selectedName) return;
+      const requestToken = ++state.detailRequest;
+      const profile = state.profiles.find((entry) => profileName(entry) === name);
+      byId('detailHeading').textContent = 'Profil: ' + name;
+      renderProfileSummary(profile, null);
+      byId('matchConf').value = '';
+      byId('matchConf').disabled = true;
+      byId('saveMatchButton').disabled = true;
+      byId('matchHelp').textContent = 'Lade match.conf …';
+      byId('matchHelp').className = 'help';
+      updateMatchCounter();
+      renderImageSelect(profile && profile.image ? String(profile.image) : '');
+      await Promise.all([loadMatchConf(name, requestToken), loadFiles(name, requestToken)]);
+    }
+
+    async function openProfile(name) {
+      state.selectedName = name;
+      byId('profileDetail').hidden = false;
+      renderProfiles();
+      if (!state.imagesLoaded) {
+        try { await fetchImages(); } catch (error) { reportError('Images konnten nicht geladen werden', error); }
+      }
+      await loadProfileDetails(name);
+      if (state.selectedName === name) byId('profileDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function closeProfile() {
+      state.detailRequest += 1;
+      state.selectedName = null;
+      byId('profileDetail').hidden = true;
+      renderProfiles();
+    }
+
+    async function refreshAll() {
+      if (!getApiKey()) {
+        state.profiles = [];
+        setTableMessage(byId('profiles'), 5, 'Bitte zuerst den API-Key eingeben.');
+        showKeyModal();
+        return;
+      }
+      const button = byId('refreshButton');
+      await withBusy(button, 'Lade …', async () => {
+        const results = await Promise.allSettled([fetchProfiles(), fetchImages()]);
+        if (results[0].status === 'rejected') {
+          if (!state.profiles.length) setTableMessage(byId('profiles'), 5, 'Profile konnten nicht geladen werden. Details stehen im Log.');
+          reportError('Profile konnten nicht geladen werden', results[0].reason);
+        }
+        if (results[1].status === 'rejected') reportError('Images konnten nicht geladen werden', results[1].reason);
+        if (state.selectedName && results[0].status === 'fulfilled') await loadProfileDetails(state.selectedName);
+      });
+    }
+
+    function isValidIPv4(value) {
+      const parts = value.split('.');
+      return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
+    }
+
+    function formatInventoryAge(entry) {
+      const hours = Number(entry && entry.ageHours);
+      if (!Number.isFinite(hours)) return 'Alter unbekannt';
+      if (hours < 1) return 'vor weniger als 1 Stunde';
+      if (hours < 48) return 'vor ' + Math.round(hours) + ' Stunden';
+      return 'vor ' + Math.round(hours / 24) + ' Tagen';
+    }
+
+    function syncInventoryButton() {
+      byId('inventoryCreateButton').disabled = !byId('inventoryHost').value;
+    }
+
+    async function loadServerInventories() {
+      const select = byId('inventoryHost');
+      const help = byId('inventoryHelp');
+      select.disabled = true;
+      select.replaceChildren(makeElement('option', '', 'Inventar wird geladen …'));
+      syncInventoryButton();
+
+      try {
+        const inventories = await apiData('/hwinfo/server');
+        state.inventories = Array.isArray(inventories) ? inventories : [];
+        const placeholder = makeElement('option', '', state.inventories.length
+          ? 'Client auswählen …'
+          : 'Keine LINBO-Hardwareinventare gefunden');
+        placeholder.value = '';
+        const fragment = document.createDocumentFragment();
+        fragment.appendChild(placeholder);
+        for (const entry of state.inventories) {
+          if (!entry || !entry.hostname) continue;
+          const dmi = entry.dmi || {};
+          const location = entry.room ? ' · ' + entry.room : '';
+          const hardware = dmi.vendor || dmi.product
+            ? ' · ' + [dmi.vendor, dmi.product].filter(Boolean).join(' ')
+            : ' · DMI fehlt';
+          const stale = entry.stale ? ' · VERALTET' : '';
+          const option = makeElement('option', '', entry.hostname + location + hardware + ' · ' + formatInventoryAge(entry) + stale);
+          option.value = entry.hostname;
+          option.disabled = !dmi.vendor || !dmi.product;
+          fragment.appendChild(option);
+        }
+        select.replaceChildren(fragment);
+        select.disabled = !state.inventories.length;
+        help.textContent = state.inventories.length
+          ? state.inventories.length + ' Inventare gefunden. Der Zeitstempel zeigt, ob die Erfassung noch aktuell ist.'
+          : 'Noch kein Inventar vorhanden. Starte den Client einmal in LINBO oder nutze den Live-SSH-Fallback.';
+      } catch (error) {
+        state.inventories = [];
+        select.replaceChildren(makeElement('option', '', 'Inventar konnte nicht geladen werden'));
+        help.textContent = friendlyError(error);
+        reportError('Serverinventar konnte nicht geladen werden', error);
+      }
+      syncInventoryButton();
+    }
+
+    async function finishCreatedProfile(result) {
+      closeScanModal();
+      byId('scanIp').value = '';
+      const name = result && result.folder ? String(result.folder) : '';
+      showNotice(result && result.created ? 'Profil wurde erstellt: ' + name : 'Profil war bereits vorhanden: ' + name, 'success');
+      log((result && result.created ? 'Profil erstellt: ' : 'Profil bereits vorhanden: ') + name);
+      try {
+        await fetchProfiles();
+        if (name) await openProfile(name);
+      } catch (error) {
+        reportError('Profil wurde erstellt, aber die Profilübersicht konnte nicht aktualisiert werden', error);
+      }
+    }
+
+    async function createProfileFromInventory() {
+      const hostname = byId('inventoryHost').value;
+      if (!hostname) return;
+      const inventory = state.inventories.find((entry) => entry.hostname === hostname);
+      if (inventory && inventory.stale && !window.confirm(
+        'Das Inventar von "' + hostname + '" ist veraltet (' + formatInventoryAge(inventory) + '). Trotzdem verwenden?'
+      )) return;
+
+      const button = byId('inventoryCreateButton');
+      await withBusy(button, 'Erstelle …', async () => {
+        log('Erstelle Profil aus Serverinventar ' + hostname + ' …');
+        try {
+          const result = await apiData('/create-profile-from-inventory', {
+            method: 'POST', body: JSON.stringify({ hostname }),
+          });
+          await finishCreatedProfile(result);
+        } catch (error) {
+          reportError('Profil konnte nicht aus dem Serverinventar erstellt werden', error);
+        }
+      });
+    }
+
+    async function createProfile(event) {
+      event.preventDefault();
+      const ip = byId('scanIp').value.trim();
+      if (!isValidIPv4(ip)) {
+        byId('scanIp').focus();
+        showNotice('Bitte eine gültige IPv4-Adresse eingeben.', 'error', true);
+        return;
+      }
+      const button = byId('scanSubmitButton');
+      await withBusy(button, 'Scanne …', async () => {
+        log('Scanne LINBO-Client ' + ip + ' …');
+        let result;
+        try {
+          result = await apiData('/create-profile', { method: 'POST', body: JSON.stringify({ hostIp: ip }) });
+        } catch (error) {
+          reportError('Profil konnte nicht erstellt werden', error);
           return;
         }
-        tbody.innerHTML = profiles.map(p => `
-          <tr>
-            <td><strong>${p.name || p.folder}</strong></td>
-            <td>${p.vendor || '-'}</td>
-            <td>${p.product || '-'}</td>
-            <td><span class="badge badge-blue">${p.fileCount || 0} Dateien</span></td>
-            <td>${p.assignedImage ? '<span class="badge badge-green">' + p.assignedImage + '</span>' : '<span class="badge badge-gray">nicht zugewiesen</span>'}</td>
-            <td class="actions">
-              <button class="btn btn-secondary" onclick="uploadFiles('${p.name || p.folder}')">Upload</button>
-              <button class="btn btn-danger" onclick="deleteProfile('${p.name || p.folder}')">Löschen</button>
-            </td>
-          </tr>
-        `).join('');
-      } catch(e) { log('Fehler: ' + e.message); }
-    }
-
-    function showScanModal() { document.getElementById('scanModal').classList.add('active'); }
-    function closeScanModal() { document.getElementById('scanModal').classList.remove('active'); }
-
-    async function doScan() {
-      const ip = document.getElementById('scanIp').value.trim();
-      if (!ip) return alert('IP eingeben');
-      closeScanModal();
-      log('Scanne ' + ip + '...');
-      try {
-        const data = await api('/create-profile', { method: 'POST', body: JSON.stringify({ hostIp: ip }) });
-        if (data.error) { log('Fehler: ' + data.error.message); return; }
-        log('Profil erstellt: ' + JSON.stringify(data.data));
-        loadProfiles();
-      } catch(e) { log('Scan-Fehler: ' + e.message); }
+        await finishCreatedProfile(result);
+      });
     }
 
     async function deleteProfile(name) {
-      if (!confirm('Profil "' + name + '" wirklich löschen?')) return;
-      log('Lösche ' + name + '...');
+      if (!window.confirm('Profil "' + name + '" mit allen Treiberdateien wirklich löschen?')) return;
+      log('Lösche Profil ' + name + ' …');
       try {
-        await api('/profiles/' + encodeURIComponent(name), { method: 'DELETE' });
-        log('Gelöscht: ' + name);
-        loadProfiles();
-      } catch(e) { log('Fehler: ' + e.message); }
+        await apiData('/profiles/' + encodeURIComponent(name), { method: 'DELETE' });
+        if (state.selectedName === name) closeProfile();
+        showNotice('Profil gelöscht: ' + name, 'success');
+        log('Profil gelöscht: ' + name);
+        await Promise.allSettled([fetchProfiles(), fetchImages()]);
+      } catch (error) {
+        reportError('Profil konnte nicht gelöscht werden', error);
+      }
     }
 
-    async function uploadFiles(name) {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.multiple = true;
-      input.onchange = async () => {
-        const formData = new FormData();
-        for (const f of input.files) formData.append('files', f);
-        log('Uploade ' + input.files.length + ' Dateien zu ' + name + '...');
+    async function saveMatchConf() {
+      const name = state.selectedName;
+      if (!name) return;
+      const content = byId('matchConf').value;
+      if (!content.trim()) {
+        showNotice('match.conf darf nicht leer sein.', 'error', true);
+        byId('matchConf').focus();
+        return;
+      }
+      if (content.length > 10240) {
+        showNotice('match.conf überschreitet 10240 Zeichen.', 'error', true);
+        return;
+      }
+      const button = byId('saveMatchButton');
+      await withBusy(button, 'Speichere …', async () => {
         try {
-          const res = await fetch(API + '/profiles/' + encodeURIComponent(name) + '/upload', { method: 'POST', body: formData });
-          const data = await res.json();
-          if (data.error) { log('Fehler: ' + data.error.message); return; }
-          log('Upload OK: ' + JSON.stringify(data.data));
-          loadProfiles();
-        } catch(e) { log('Upload-Fehler: ' + e.message); }
-      };
-      input.click();
+          await apiData('/profiles/' + encodeURIComponent(name) + '/match-conf', {
+            method: 'PUT', body: JSON.stringify({ content }),
+          });
+        } catch (error) {
+          reportError('match.conf konnte nicht gespeichert werden', error);
+          return;
+        }
+        showNotice('match.conf wurde gespeichert.', 'success');
+        log('match.conf gespeichert: ' + name);
+        try {
+          await fetchProfiles();
+          if (state.selectedName === name) await loadProfileDetails(name);
+        } catch (error) {
+          reportError('match.conf wurde gespeichert, aber die Profilübersicht konnte nicht aktualisiert werden', error);
+        }
+      });
     }
 
-    // Init
-    loadStatus();
-    loadProfiles();
+    async function assignImage(event) {
+      event.preventDefault();
+      const name = state.selectedName;
+      const image = byId('imageSelect').value;
+      if (!name || !image) {
+        showNotice('Bitte zuerst ein LINBO-Image auswählen.', 'error', true);
+        return;
+      }
+      const profile = state.profiles.find((entry) => profileName(entry) === name);
+      const current = profile && profile.image ? String(profile.image) : '';
+      if (current === image) {
+        showNotice('Dieses Image ist dem Profil bereits zugewiesen.', 'info');
+        return;
+      }
+      if (current && !window.confirm('Image-Zuweisung von "' + current + '" auf "' + image + '" ändern?')) return;
+      const button = byId('assignImageButton');
+      await withBusy(button, 'Weise zu …', async () => {
+        try {
+          await apiData('/profiles/' + encodeURIComponent(name) + '/image', {
+            method: 'PUT', body: JSON.stringify({ image }),
+          });
+        } catch (error) {
+          reportError('Image konnte nicht zugewiesen werden', error);
+          return;
+        }
+        showNotice('Image "' + image + '" wurde dem Profil zugewiesen.', 'success');
+        log('Image zugewiesen: ' + name + ' → ' + image);
+        try {
+          await fetchProfiles();
+          if (state.selectedName === name) await loadProfileDetails(name);
+        } catch (error) {
+          reportError('Image wurde zugewiesen, aber die Profilübersicht konnte nicht aktualisiert werden', error);
+        }
+      });
+      syncImageButtons();
+    }
+
+    async function removeImage() {
+      const name = state.selectedName;
+      const profile = state.profiles.find((entry) => profileName(entry) === name);
+      const current = profile && profile.image ? String(profile.image) : '';
+      if (!name || !current) return;
+      if (!window.confirm('Zuweisung zu Image "' + current + '" entfernen?')) return;
+      const button = byId('removeImageButton');
+      await withBusy(button, 'Entferne …', async () => {
+        try {
+          await apiData('/profiles/' + encodeURIComponent(name) + '/image', { method: 'DELETE' });
+        } catch (error) {
+          reportError('Image-Zuweisung konnte nicht entfernt werden', error);
+          return;
+        }
+        showNotice('Image-Zuweisung wurde entfernt.', 'success');
+        log('Image-Zuweisung entfernt: ' + name + ' ← ' + current);
+        try {
+          await fetchProfiles();
+          if (state.selectedName === name) await loadProfileDetails(name);
+        } catch (error) {
+          reportError('Zuweisung wurde entfernt, aber die Profilübersicht konnte nicht aktualisiert werden', error);
+        }
+      });
+      syncImageButtons();
+    }
+
+    async function refreshAfterFileChange(name) {
+      try { await fetchProfiles(); } catch (error) { reportError('Profile konnten nicht aktualisiert werden', error); }
+      if (state.selectedName === name) await loadFiles(name);
+    }
+
+    async function uploadDriver(event) {
+      event.preventDefault();
+      const name = state.selectedName;
+      const input = byId('driverFile');
+      const file = input.files && input.files[0];
+      if (!name || !file) {
+        showNotice('Bitte eine Treiberdatei auswählen.', 'error', true);
+        return;
+      }
+      const formData = new FormData();
+      formData.append('file', file);
+      const destination = byId('driverPath').value.trim();
+      const effectivePath = destination || file.name;
+      if (effectivePath === 'match.conf' || effectivePath === 'image.conf' || effectivePath === '.extracting') {
+        showNotice('Profil-Metadaten können nicht über den Datei-Upload überschrieben werden.', 'error', true);
+        return;
+      }
+      if (destination) formData.append('path', destination);
+      const button = byId('uploadButton');
+      await withBusy(button, 'Lade hoch …', async () => {
+        log('Lade ' + file.name + ' in Profil ' + name + ' hoch …');
+        try {
+          const result = await apiData('/profiles/' + encodeURIComponent(name) + '/upload', { method: 'POST', body: formData });
+          showNotice('Datei hochgeladen: ' + (result && result.path ? result.path : file.name), 'success');
+          log('Upload abgeschlossen: ' + (result && result.path ? result.path : file.name));
+          input.value = '';
+          byId('driverPath').value = '';
+          await refreshAfterFileChange(name);
+        } catch (error) {
+          reportError('Treiberdatei konnte nicht hochgeladen werden', error);
+        }
+      });
+    }
+
+    async function extractArchive(event) {
+      event.preventDefault();
+      const name = state.selectedName;
+      const input = byId('archiveFile');
+      const file = input.files && input.files[0];
+      if (!name || !file) {
+        showNotice('Bitte ein ZIP-, 7z- oder EXE-Archiv auswählen.', 'error', true);
+        return;
+      }
+      if (!/\.(zip|7z|exe)$/i.test(file.name)) {
+        showNotice('Unterstützt werden nur Dateien mit .zip, .7z oder .exe.', 'error', true);
+        return;
+      }
+      const formData = new FormData();
+      formData.append('file', file);
+      const button = byId('extractButton');
+      await withBusy(button, 'Entpacke …', async () => {
+        log('Entpacke ' + file.name + ' in Profil ' + name + ' …');
+        try {
+          const result = await apiData('/profiles/' + encodeURIComponent(name) + '/extract', { method: 'POST', body: formData });
+          const count = result && Number.isFinite(Number(result.entryCount)) ? Number(result.entryCount) : 0;
+          const size = result ? formatBytes(result.totalUncompressed) : '–';
+          showNotice('Archiv entpackt: ' + count + ' Einträge, ' + size + '.', 'success');
+          log('Archiv entpackt: ' + file.name + ' (' + count + ' Einträge, ' + size + ')');
+          input.value = '';
+          await refreshAfterFileChange(name);
+        } catch (error) {
+          reportError('Archiv konnte nicht entpackt werden', error);
+        }
+      });
+    }
+
+    async function deleteFile(path) {
+      const name = state.selectedName;
+      if (!name || !window.confirm('Datei "' + path + '" wirklich löschen?')) return;
+      log('Lösche Datei ' + path + ' aus ' + name + ' …');
+      try {
+        await apiData('/profiles/' + encodeURIComponent(name) + '/files', {
+          method: 'DELETE', body: JSON.stringify({ path }),
+        });
+        showNotice('Datei gelöscht: ' + path, 'success');
+        log('Datei gelöscht: ' + path);
+        await refreshAfterFileChange(name);
+      } catch (error) {
+        reportError('Datei konnte nicht gelöscht werden', error);
+      }
+    }
+
+    function bindEvents() {
+      byId('keyButton').addEventListener('click', () => showKeyModal());
+      byId('keyCancelButton').addEventListener('click', closeKeyModal);
+      byId('keyRemoveButton').addEventListener('click', () => {
+        setApiKey('', false);
+        updateAuthState();
+        closeKeyModal();
+        closeProfile();
+        state.profiles = [];
+        setTableMessage(byId('profiles'), 5, 'Bitte zuerst den API-Key eingeben.');
+        showNotice('API-Key wurde aus dem Browser entfernt.', 'info');
+        log('API-Key entfernt.');
+      });
+      byId('keyForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const key = byId('apiKeyInput').value.trim();
+        if (!key) {
+          showNotice('Bitte einen API-Key eingeben oder „Key entfernen“ wählen.', 'error', true);
+          byId('apiKeyInput').focus();
+          return;
+        }
+        setApiKey(key, byId('rememberKey').checked);
+        updateAuthState();
+        closeKeyModal();
+        log('API-Key übernommen.');
+        await refreshAll();
+      });
+
+      byId('scanButton').addEventListener('click', showScanModal);
+      byId('scanCancelButton').addEventListener('click', closeScanModal);
+      byId('inventoryHost').addEventListener('change', syncInventoryButton);
+      byId('inventoryCreateButton').addEventListener('click', createProfileFromInventory);
+      byId('inventoryRefreshButton').addEventListener('click', loadServerInventories);
+      byId('scanForm').addEventListener('submit', createProfile);
+      byId('refreshButton').addEventListener('click', refreshAll);
+      byId('detailRefreshButton').addEventListener('click', async () => {
+        const name = state.selectedName;
+        if (!name) return;
+        const button = byId('detailRefreshButton');
+        await withBusy(button, 'Lade …', async () => {
+          const results = await Promise.allSettled([fetchProfiles(), fetchImages()]);
+          if (results[0].status === 'rejected') reportError('Profile konnten nicht aktualisiert werden', results[0].reason);
+          if (results[1].status === 'rejected') reportError('Images konnten nicht aktualisiert werden', results[1].reason);
+          if (state.selectedName === name && results[0].status === 'fulfilled') await loadProfileDetails(name);
+        });
+      });
+      byId('detailCloseButton').addEventListener('click', closeProfile);
+      byId('imageSelect').addEventListener('change', syncImageButtons);
+      byId('imageForm').addEventListener('submit', assignImage);
+      byId('removeImageButton').addEventListener('click', removeImage);
+      byId('matchConf').addEventListener('input', updateMatchCounter);
+      byId('saveMatchButton').addEventListener('click', saveMatchConf);
+      byId('reloadMatchButton').addEventListener('click', () => {
+        if (state.selectedName) loadMatchConf(state.selectedName, state.detailRequest);
+      });
+      byId('uploadForm').addEventListener('submit', uploadDriver);
+      byId('extractForm').addEventListener('submit', extractArchive);
+      byId('filesRefreshButton').addEventListener('click', () => {
+        if (state.selectedName) loadFiles(state.selectedName);
+      });
+      byId('clearLogButton').addEventListener('click', () => {
+        state.logLines = ['Bereit.'];
+        byId('log').textContent = 'Bereit.';
+      });
+
+      for (const modal of [byId('keyModal'), byId('scanModal')]) {
+        modal.addEventListener('click', (event) => {
+          if (event.target === modal) setModal(modal, false);
+        });
+      }
+      document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        if (byId('keyModal').classList.contains('active')) closeKeyModal();
+        else if (byId('scanModal').classList.contains('active')) closeScanModal();
+      });
+    }
+
+    async function init() {
+      bindEvents();
+      updateAuthState();
+      setTableMessage(byId('profiles'), 5, getApiKey() ? 'Lade Profile …' : 'Bitte zuerst den API-Key eingeben.');
+      renderImageSelect('');
+      await loadStatus();
+      if (getApiKey()) await refreshAll();
+      else window.setTimeout(() => showKeyModal(), 300);
+    }
+
+    init();
   </script>
 </body>
 </html>

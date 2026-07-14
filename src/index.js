@@ -7,65 +7,458 @@
  * Features:
  * - HWInfo detection via SSH from LINBO clients
  * - Driver profile management (match.conf)
- * - Automatic .treiberpostsync generation
+ * - Automatic native .driverpostsync generation
  * - Mini Web-UI for profile management
  */
 
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const helmet = require('helmet');
+const cors = require('cors');
+const pinoHttp = require('pino-http');
+const logger = require('./lib/logger');
+const rateLimiter = require('./middleware/rate-limit');
+const auth = require('./middleware/auth');
 
-const app = express();
-const PORT = process.env.PATCHLESS_PORT || 3001;
+// Startup reconciliation runs only for the real server process. Imported test
+// apps remain ready by default and can exercise the routine explicitly.
+const startupStatus = {
+  attempted: false,
+  ready: true,
+  failureCount: 0,
+  recoveredCount: 0,
+  cleanedCount: 0,
+  regeneratedCount: 0,
+};
 
-// Middleware
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true }));
+async function reconcileStartupState() {
+  const driversService = require('./services/drivers.service');
+  const failures = [];
+  let recoveredCount = 0;
+  let cleanedCount = 0;
+  let regeneratedCount = 0;
 
-// CORS for development
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  if (req.method === 'OPTIONS') return res.sendStatus(200);
-  next();
-});
+  try {
+    if (typeof driversService.recoverInterruptedProfileDeletions === 'function') {
+      const deletionRecovery = await driversService.recoverInterruptedProfileDeletions();
+      recoveredCount += Array.isArray(deletionRecovery?.restored)
+        ? deletionRecovery.restored.length
+        : 0;
+      cleanedCount += Array.isArray(deletionRecovery?.cleaned)
+        ? deletionRecovery.cleaned.length
+        : 0;
+      if (Array.isArray(deletionRecovery?.failed)) failures.push(...deletionRecovery.failed);
+    }
 
-// Serve Mini Web-UI
-app.use(express.static(path.join(__dirname, '..', 'ui')));
+    if (typeof driversService.recoverInterruptedExtractions === 'function') {
+      const recovery = await driversService.recoverInterruptedExtractions();
+      const recovered = recovery?.recovered ?? recovery?.restored;
+      recoveredCount += Array.isArray(recovered) ? recovered.length : 0;
+      cleanedCount += Array.isArray(recovery?.cleaned) ? recovery.cleaned.length : 0;
+      if (Array.isArray(recovery?.failed)) failures.push(...recovery.failed);
+    }
 
-// API routes
-app.use('/api/v1/drivers', require('./routes/drivers'));
+    const reconciliation = await driversService.reconcileAllPostsync();
+    regeneratedCount = Array.isArray(reconciliation?.regenerated)
+      ? reconciliation.regenerated.length
+      : 0;
+    if (Array.isArray(reconciliation?.failed)) failures.push(...reconciliation.failed);
+  } catch (error) {
+    failures.push({ message: error.message });
+  }
 
-// Health endpoint
-app.get('/health', (req, res) => {
+  Object.assign(startupStatus, {
+    attempted: true,
+    ready: failures.length === 0,
+    failureCount: failures.length,
+    recoveredCount,
+    cleanedCount,
+    regeneratedCount,
+  });
+
+  if (failures.length > 0) {
+    logger.error({ failures }, 'Startup driver-state reconciliation was incomplete');
+  } else {
+    logger.info(
+      { recoveredCount, cleanedCount, regeneratedCount },
+      'Startup driver-state reconciliation completed'
+    );
+  }
+
+  return { ...startupStatus, failures };
+}
+
+function canAccess(target, mode) {
+  try {
+    fs.accessSync(target, mode);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const VALID_IMAGE_BASENAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/**
+ * Inspect only native, independently usable qcow2 image directories.
+ * Symlinked directories/files and unrelated folders are deliberately ignored.
+ * The injectable access function keeps permission-failure behavior testable
+ * even when the test runner itself is root.
+ */
+function inspectImageDirectoryAccess(imagesDir, access = canAccess) {
+  const result = {
+    scanOk: false,
+    checked: 0,
+    writable: 0,
+    allWritable: false,
+    unwritable: [],
+    inspectionErrors: [],
+  };
+
+  let entries;
+  try {
+    entries = fs.readdirSync(imagesDir, { withFileTypes: true });
+    result.scanOk = true;
+  } catch {
+    return result;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !VALID_IMAGE_BASENAME.test(entry.name)) continue;
+    const imageDir = path.join(imagesDir, entry.name);
+    const imageFile = path.join(imageDir, `${entry.name}.qcow2`);
+
+    try {
+      if (!fs.lstatSync(imageFile).isFile()) continue;
+    } catch (err) {
+      // ENOENT is an ordinary non-image directory. Other errors mean the
+      // service cannot reliably determine whether a hook can be managed.
+      if (err.code !== 'ENOENT') result.inspectionErrors.push(entry.name);
+      continue;
+    }
+
+    result.checked += 1;
+    if (access(imageDir, fs.constants.W_OK | fs.constants.X_OK)) {
+      result.writable += 1;
+    } else {
+      result.unwritable.push(entry.name);
+    }
+  }
+
+  result.allWritable = result.scanOk
+    && result.inspectionErrors.length === 0
+    && result.unwritable.length === 0;
+  return result;
+}
+
+function apiKeyConfigured() {
+  if (process.env.PATCHLESS_API_KEY?.trim()) return true;
+  const keyFile = process.env.PATCHLESS_API_KEY_FILE || '/etc/linbo-patchless/api-key';
+  try {
+    return fs.readFileSync(keyFile, 'utf8').trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function getInlineCspHashes(htmlFile, tagName) {
+  try {
+    const html = fs.readFileSync(htmlFile, 'utf8');
+    const pattern = new RegExp(`<${tagName}[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'gi');
+    return [...html.matchAll(pattern)].map(match => (
+      `'sha256-${crypto.createHash('sha256').update(match[1]).digest('base64')}'`
+    ));
+  } catch (err) {
+    logger.error({ err, htmlFile, tagName }, 'Unable to calculate UI CSP hash');
+    return [];
+  }
+}
+
+function serializeRequestForLog(req) {
+  return {
+    id: req.id,
+    method: req.method,
+    url: req.url,
+    remoteAddress: req.remoteAddress || req.socket?.remoteAddress,
+    remotePort: req.remotePort || req.socket?.remotePort,
+  };
+}
+
+function serializeResponseForLog(res) {
+  return { statusCode: res.statusCode };
+}
+
+/**
+ * Create and configure the Express app.
+ * Extracted for testability (supertest can use the app without listen).
+ */
+function createApp() {
+  const app = express();
+  const uiFile = path.join(__dirname, '..', 'ui', 'index.html');
+  const scriptHashes = getInlineCspHashes(uiFile, 'script');
+  const styleHashes = getInlineCspHashes(uiFile, 'style');
+
+  if (process.env.TRUST_PROXY) {
+    const trustProxy = Number(process.env.TRUST_PROXY);
+    if (Number.isInteger(trustProxy) && trustProxy >= 1 && trustProxy <= 10) {
+      app.set('trust proxy', trustProxy);
+    } else {
+      logger.warn('Ignoring invalid TRUST_PROXY; configure an explicit proxy hop count from 1 to 10');
+    }
+  }
+
+  // Startup validation — warn about missing directories
   const driversBase = process.env.DRIVERS_BASE || '/srv/linbo/drivers';
   const linboDir = process.env.LINBO_DIR || '/srv/linbo';
-  res.json({
-    status: 'healthy',
-    service: 'linbo-patchless',
-    drivers: {
-      base: driversBase,
-      exists: fs.existsSync(driversBase),
-    },
-    linbo: {
-      dir: linboDir,
-      exists: fs.existsSync(linboDir),
-    },
-  });
-});
+  const inventoryDir = process.env.LINBO_HWINFO_DIR || '/var/log/linuxmuster/linbo';
+  if (!fs.existsSync(driversBase)) {
+    logger.warn({ path: driversBase }, 'DRIVERS_BASE does not exist — API calls will fail');
+  }
+  if (!fs.existsSync(linboDir)) {
+    logger.warn({ path: linboDir }, 'LINBO_DIR does not exist — image operations will fail');
+  }
+  if (!fs.existsSync(inventoryDir)) {
+    logger.warn({ path: inventoryDir }, 'LINBO hardware inventory directory does not exist');
+  }
 
-// Error handler
-app.use((err, req, res, next) => {
-  console.error('[Patchless]', err.message);
-  res.status(err.status || 500).json({
-    error: { code: err.code || 'INTERNAL_ERROR', message: err.message },
-  });
-});
+  // Clean up stale temp files from previous crashes
+  const os = require('os');
+  const uploadTmpDir = path.join(os.tmpdir(), 'linbo-uploads');
+  if (fs.existsSync(uploadTmpDir)) {
+    try {
+      const now = Date.now();
+      const staleMs = 60 * 60 * 1000; // 1 hour
+      for (const f of fs.readdirSync(uploadTmpDir)) {
+        const fp = path.join(uploadTmpDir, f);
+        try {
+          const stat = fs.statSync(fp);
+          if (now - stat.mtimeMs > staleMs) {
+            fs.unlinkSync(fp);
+            logger.info({ file: f }, 'Cleaned up stale temp file');
+          }
+        } catch { /* ignore individual cleanup errors */ }
+      }
+    } catch { /* tmpdir doesn't exist or not readable */ }
+  }
 
-app.listen(PORT, () => {
-  console.log(`LINBO Patchless Driver Manager listening on :${PORT}`);
-  console.log(`  UI:     http://localhost:${PORT}/`);
-  console.log(`  API:    http://localhost:${PORT}/api/v1/drivers`);
-  console.log(`  Health: http://localhost:${PORT}/health`);
-});
+  // The UI is intentionally a single static file and currently uses inline
+  // handlers/styles. Keep those explicit while denying every unrelated source.
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", ...scriptHashes],
+        scriptSrcAttr: ["'none'"],
+        styleSrc: ["'self'", ...styleHashes],
+        styleSrcAttr: ["'none'"],
+        imgSrc: ["'self'", 'data:'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'none'"],
+        frameAncestors: ["'none'"],
+        formAction: ["'self'"],
+      },
+    },
+  }));
+
+  // CORS — default: same-origin only
+  app.use(cors({
+    origin: process.env.CORS_ORIGIN || false,
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    allowedHeaders: ['Content-Type', 'X-API-Key'],
+  }));
+
+  // Request logging
+  app.use(pinoHttp({
+    logger,
+    serializers: {
+      req: serializeRequestForLog,
+      res: serializeResponseForLog,
+    },
+    autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/health/live' },
+    genReqId: (req, res) => {
+      const incoming = req.headers['x-request-id'];
+      const id = typeof incoming === 'string'
+        && incoming.length >= 1
+        && incoming.length <= 128
+        && /^[A-Za-z0-9._:-]+$/.test(incoming)
+        ? incoming
+        : crypto.randomUUID();
+      res.setHeader('X-Request-ID', id);
+      return id;
+    },
+  }));
+
+  // Body parsers
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+  // Liveness only answers whether the Node process can serve requests.
+  app.get('/health/live', (_req, res) => {
+    res.json({ status: 'alive', service: 'linbo-patchless' });
+  });
+
+  // Readiness verifies every dependency needed for the core workflow.
+  app.get('/health', (req, res) => {
+    const driversBase = process.env.DRIVERS_BASE || '/srv/linbo/drivers';
+    const linboDir = process.env.LINBO_DIR || '/srv/linbo';
+    const imagesDir = path.join(linboDir, 'images');
+    const inventoryDir = process.env.LINBO_HWINFO_DIR || '/var/log/linuxmuster/linbo';
+    const pkg = require('../package.json');
+    const requireSsh = process.env.HEALTH_REQUIRE_SSH !== 'false';
+    const requireInventory = process.env.HEALTH_REQUIRE_INVENTORY !== 'false';
+
+    const sshStatus = require('./services/ssh.service').getSshReadiness();
+    const imageDirectoryAccess = inspectImageDirectoryAccess(imagesDir);
+
+    const checks = {
+      apiKey: apiKeyConfigured(),
+      driversExists: canAccess(driversBase, fs.constants.R_OK | fs.constants.X_OK),
+      driversWritable: canAccess(driversBase, fs.constants.W_OK | fs.constants.X_OK),
+      imagesExists: canAccess(imagesDir, fs.constants.R_OK | fs.constants.X_OK),
+      imageDirectoriesWritable: imageDirectoryAccess.allWritable,
+      inventoryReadable: canAccess(inventoryDir, fs.constants.R_OK | fs.constants.X_OK),
+      sshReady: sshStatus.ready,
+      startupReconciled: startupStatus.ready,
+    };
+    const ready = checks.apiKey
+      && checks.driversExists
+      && checks.driversWritable
+      && checks.imagesExists
+      && checks.imageDirectoriesWritable
+      && checks.startupReconciled
+      && (!requireInventory || checks.inventoryReadable)
+      && (!requireSsh || checks.sshReady);
+
+    res.status(ready ? 200 : 503).json({
+      status: ready ? 'healthy' : 'degraded',
+      ready,
+      service: 'linbo-patchless',
+      version: pkg.version,
+      uptime: Math.floor(process.uptime()),
+      memory: Math.round(process.memoryUsage().rss / 1024 / 1024),
+      timestamp: new Date().toISOString(),
+      drivers: { base: driversBase, exists: checks.driversExists, writable: checks.driversWritable },
+      linbo: {
+        dir: linboDir,
+        images: imagesDir,
+        exists: checks.imagesExists,
+        writable: checks.imageDirectoriesWritable,
+        imageDirectories: imageDirectoryAccess,
+      },
+      inventory: { dir: inventoryDir, required: requireInventory, readable: checks.inventoryReadable },
+      ssh: { required: requireSsh, ...sshStatus },
+      startup: { ...startupStatus },
+      checks,
+    });
+  });
+
+  // Global rate limiter (health endpoints intentionally excluded above).
+  app.use(rateLimiter.global);
+
+  // Public, immutable setup helper; it contains no host-specific data or
+  // credentials and must be obtainable before the API key is configured in a
+  // browser. The script verifies the privileged task after registration.
+  app.get('/downloads/Install-LinboPatchlessTask.ps1', (_req, res, next) => {
+    const helper = path.join(__dirname, '..', 'windows', 'Install-LinboPatchlessTask.ps1');
+    res.download(helper, 'Install-LinboPatchlessTask.ps1', (error) => {
+      if (error) next(error);
+    });
+  });
+
+  // Serve Mini Web-UI (static, API remains protected).
+  app.use(express.static(path.join(__dirname, '..', 'ui')));
+
+  // API routes — protected by API-Key auth
+  app.use('/api', auth);
+  app.use('/api/v1/drivers', require('./routes/drivers'));
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'API endpoint not found' } });
+  });
+
+  // Error handler
+  app.use((err, req, res, _next) => {
+    logger.error({ err }, 'Request error');
+    let status = err.status || err.statusCode || 500;
+    if (err.code === 'LIMIT_FILE_SIZE') status = 413;
+    if (err.code === 'LIMIT_UNEXPECTED_FILE') status = 400;
+    const exposeMessage = status < 500 || process.env.NODE_ENV !== 'production';
+    res.status(status).json({
+      error: {
+        code: err.code || (status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INTERNAL_ERROR'),
+        message: exposeMessage ? err.message : 'Internal server error',
+      },
+    });
+  });
+
+  return app;
+}
+
+// Start server only when run directly (not when imported for tests)
+if (require.main === module) {
+  const PORT = process.env.PATCHLESS_PORT || 3001;
+  const HOST = process.env.PATCHLESS_HOST || '127.0.0.1';
+
+  // Process-level error handlers
+  process.on('uncaughtException', (err) => {
+    logger.fatal({ err }, 'Uncaught exception — shutting down');
+    process.exit(1);
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    logger.fatal({ err: reason }, 'Unhandled rejection — shutting down');
+    process.exit(1);
+  });
+
+  async function startServer() {
+    // Repair interrupted commits and regenerate persisted companion hooks
+    // before accepting another mutation. Failures keep the API available for
+    // diagnosis, while readiness remains degraded until the next clean restart.
+    await reconcileStartupState();
+
+    const app = createApp();
+    const server = app.listen(PORT, HOST, () => {
+      logger.info({ host: HOST, port: PORT }, 'LINBO Patchless Driver Manager started');
+      logger.info('  UI:     http://localhost:%d/', PORT);
+      logger.info('  API:    http://localhost:%d/api/v1/drivers', PORT);
+      logger.info('  Health: http://localhost:%d/health', PORT);
+    });
+
+    // Request timeout (5 min for large archive uploads)
+    server.timeout = 300000;
+
+    // Graceful shutdown
+    function gracefulShutdown(signal) {
+      logger.info({ signal }, 'Shutdown signal received');
+      server.close(() => {
+        logger.info('HTTP server closed');
+        process.exit(0);
+      });
+      setTimeout(() => {
+        logger.error('Forced shutdown after timeout');
+        process.exit(1);
+      }, 10000).unref();
+    }
+
+    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+    process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  }
+
+  startServer().catch((err) => {
+    logger.fatal({ err }, 'Unable to start LINBO Patchless');
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  createApp,
+  _testing: {
+    serializeRequestForLog,
+    serializeResponseForLog,
+    inspectImageDirectoryAccess,
+    reconcileStartupState,
+    startupStatus,
+  },
+};

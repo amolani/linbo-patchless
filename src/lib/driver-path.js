@@ -11,11 +11,15 @@ const path = require('path');
 // =============================================================================
 
 const LINBO_DIR = process.env.LINBO_DIR || process.env.SRV_LINBO_DIR || '/srv/linbo';
-// Default: dedicated driver volume; fallback to legacy env-var for backward compat
-const DRIVERS_BASE = process.env.DRIVERS_BASE || process.env.PATCHCLASS_BASE || '/var/lib/linbo/drivers';
+// Native linuxmuster-linbo7 exposes /srv/linbo through the "linbo" rsync module.
+const DRIVERS_BASE = process.env.DRIVERS_BASE || process.env.PATCHCLASS_BASE || path.join(LINBO_DIR, 'drivers');
 const IMAGE_DIR = process.env.IMAGE_DIR || path.join(LINBO_DIR, 'images');
 const MAX_ZIP_ENTRIES = 50000;
 const MAX_ZIP_SIZE = 4 * 1024 * 1024 * 1024; // 4GB
+const MAX_RELATIVE_PATH_BYTES = 1024;
+const MAX_RELATIVE_PATH_DEPTH = 64;
+const MAX_PATH_SEGMENT_BYTES = 255;
+const WINDOWS_RESERVED_DEVICE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i;
 
 // =============================================================================
 // Path Security
@@ -51,28 +55,65 @@ function sanitizeRelativePath(relPath) {
   if (!relPath || typeof relPath !== 'string') {
     throw Object.assign(new Error('Path must not be empty'), { statusCode: 400 });
   }
-  const trimmed = relPath.trim();
-
-  if (trimmed.startsWith('/')) {
-    throw Object.assign(new Error('Absolute paths not allowed'), { statusCode: 400 });
-  }
-  if (trimmed.includes('\\')) {
-    throw Object.assign(new Error('Backslashes not allowed'), { statusCode: 400 });
-  }
-  if (trimmed.includes('\0')) {
+  if (relPath.includes('\0')) {
     throw Object.assign(new Error('NUL bytes not allowed'), { statusCode: 400 });
   }
-
-  // Segment-based traversal check
-  const segments = trimmed.split('/');
-  for (const seg of segments) {
-    if (seg === '..') {
-      throw Object.assign(new Error('Path traversal not allowed'), { statusCode: 400 });
-    }
-    if (seg === '') continue; // Allow trailing slashes
+  // Newlines would turn the generated POSIX-sh file loop into multiple paths;
+  // other control characters are equally unsuitable for rsync/Windows paths.
+  if (/[\x01-\x1f\x7f]/.test(relPath)) {
+    throw Object.assign(new Error('Control characters not allowed'), { statusCode: 400 });
   }
 
-  return trimmed.replace(/\/+/g, '/').replace(/\/$/, '');
+  if (!relPath.trim()) {
+    throw Object.assign(new Error('Path must not be empty'), { statusCode: 400 });
+  }
+  // Silently trimming a target is unsafe on Windows: `driver.inf ` aliases
+  // `driver.inf` there, even though both are distinct names on Linux.
+  if (relPath !== relPath.trim()) {
+    throw Object.assign(new Error('Leading or trailing whitespace not allowed'), { statusCode: 400 });
+  }
+
+  if (relPath.startsWith('/')) {
+    throw Object.assign(new Error('Absolute paths not allowed'), { statusCode: 400 });
+  }
+  if (relPath.includes('\\')) {
+    throw Object.assign(new Error('Backslashes not allowed'), { statusCode: 400 });
+  }
+
+  const normalized = relPath.replace(/\/+/g, '/').replace(/\/$/, '');
+  if (!normalized) {
+    throw Object.assign(new Error('Path must not be empty'), { statusCode: 400 });
+  }
+  if (Buffer.byteLength(normalized, 'utf8') > MAX_RELATIVE_PATH_BYTES) {
+    throw Object.assign(new Error(`Path exceeds ${MAX_RELATIVE_PATH_BYTES} bytes`), { statusCode: 400 });
+  }
+
+  // Validate for the case-insensitive Windows filesystem on which the payload
+  // is ultimately installed. These aliases are distinct on Linux and could
+  // otherwise overwrite a different file on the client.
+  const segments = normalized.split('/');
+  if (segments.length > MAX_RELATIVE_PATH_DEPTH) {
+    throw Object.assign(new Error(`Path exceeds ${MAX_RELATIVE_PATH_DEPTH} segments`), { statusCode: 400 });
+  }
+  for (const seg of segments) {
+    if (seg === '.' || seg === '..') {
+      throw Object.assign(new Error('Path traversal not allowed'), { statusCode: 400 });
+    }
+    if (Buffer.byteLength(seg, 'utf8') > MAX_PATH_SEGMENT_BYTES) {
+      throw Object.assign(new Error(`Path segment exceeds ${MAX_PATH_SEGMENT_BYTES} bytes`), { statusCode: 400 });
+    }
+    if (/[<>:"|?*]/.test(seg)) {
+      throw Object.assign(new Error('Windows-invalid path characters not allowed'), { statusCode: 400 });
+    }
+    if (/[ .]$/.test(seg)) {
+      throw Object.assign(new Error('Path segments must not end with a dot or space'), { statusCode: 400 });
+    }
+    if (WINDOWS_RESERVED_DEVICE.test(seg)) {
+      throw Object.assign(new Error(`Reserved Windows device name not allowed: ${seg}`), { statusCode: 400 });
+    }
+  }
+
+  return normalized;
 }
 
 /**
@@ -85,25 +126,78 @@ function sanitizeRelativePath(relPath) {
 async function resolveAndValidate(profileName, ...segments) {
   const target = path.join(DRIVERS_BASE, profileName, ...segments);
 
-  // For new paths that don't exist yet, verify the resolved join stays within base
+  // Always reject lexical escapes first. This also keeps the component walk below
+  // relative to DRIVERS_BASE.
   const normalizedTarget = path.resolve(target);
   const normalizedBase = path.resolve(DRIVERS_BASE);
   if (normalizedTarget !== normalizedBase && !normalizedTarget.startsWith(normalizedBase + path.sep)) {
     throw Object.assign(new Error('Path traversal detected'), { statusCode: 400 });
   }
 
-  // If path exists, also check realpath
+  let realBase;
   try {
-    const real = await fs.realpath(target);
-    if (real !== normalizedBase && !real.startsWith(normalizedBase + path.sep)) {
-      throw Object.assign(new Error('Symlink points outside drivers base'), { statusCode: 400 });
-    }
-    return real;
+    realBase = await fs.realpath(normalizedBase);
   } catch (err) {
-    if (err.statusCode) throw err;
-    // Path doesn't exist yet — the normalize check above is sufficient
-    return normalizedTarget;
+    if (err.code !== 'ENOENT') throw err;
+    // DRIVERS_BASE is normally created during startup. Retain support for callers
+    // that resolve a path immediately before creating a completely new base.
+    realBase = normalizedBase;
   }
+
+  const isWithinRealBase = candidate => (
+    candidate === realBase || candidate.startsWith(realBase + path.sep)
+  );
+
+  // realpath(target) alone is insufficient for a new upload: it returns ENOENT
+  // when the final file does not exist and can therefore hide an already existing
+  // symlink in one of its parents. Walk every existing path component instead.
+  const relative = path.relative(normalizedBase, normalizedTarget);
+  const components = relative === '' ? [] : relative.split(path.sep);
+  let lexicalPath = normalizedBase;
+  let resolvedPath = realBase;
+
+  for (let index = 0; index < components.length; index++) {
+    const component = components[index];
+    lexicalPath = path.join(lexicalPath, component);
+
+    try {
+      const stat = await fs.lstat(lexicalPath);
+      let realComponent;
+
+      if (stat.isSymbolicLink()) {
+        try {
+          realComponent = await fs.realpath(lexicalPath);
+        } catch (err) {
+          if (err.code === 'ENOENT') {
+            throw Object.assign(new Error('Broken symlink in drivers path'), { statusCode: 400 });
+          }
+          throw err;
+        }
+      } else {
+        // realpath also accounts for a symlink in an earlier component.
+        realComponent = await fs.realpath(lexicalPath);
+      }
+
+      if (!isWithinRealBase(realComponent)) {
+        throw Object.assign(new Error('Symlink points outside drivers base'), { statusCode: 400 });
+      }
+      resolvedPath = realComponent;
+    } catch (err) {
+      if (err.statusCode) throw err;
+      if (err.code !== 'ENOENT') throw err;
+
+      // Once a component is absent, none of its descendants can already be a
+      // symlink. Resolve the remaining suffix beneath the last verified parent.
+      const unresolved = components.slice(index);
+      const newTarget = path.resolve(resolvedPath, ...unresolved);
+      if (!isWithinRealBase(newTarget)) {
+        throw Object.assign(new Error('Path traversal detected'), { statusCode: 400 });
+      }
+      return newTarget;
+    }
+  }
+
+  return resolvedPath;
 }
 
 /**

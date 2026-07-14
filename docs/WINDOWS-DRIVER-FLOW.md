@@ -1,0 +1,136 @@
+# Windows-Treiberfluss
+
+## Zielbild
+
+LINBO Patchless trennt die Treiberbereitstellung vom Golden Image. Projektseitig
+enthält das Image einmalig nur den vertrauenswürdigen Windows-Startup-Task mit
+Runner, Marker und geschützten Verzeichnissen. Die eigentlichen Treiber liegen
+auf dem linuxmuster-Server, werden anhand des Clientmodells ausgewählt und erst
+beim LINBO-Sync in die konkrete Windows-Installation kopiert.
+
+Damit entfällt die manuelle Treiberinstallation pro Gerät und die Pflege eines
+eigenen Golden Images für jedes Hardwaremodell. Ein neues oder aktualisiertes
+Treiberpaket erfordert normalerweise nur:
+
+1. Profil bzw. Paket auf dem Server anlegen oder aktualisieren.
+2. Profil dem gewünschten Windows-Image zuweisen.
+3. Testclient synchronisieren und Windows starten.
+
+## Warum Windows einmal vorbereitet werden muss
+
+LINBO kann Dateien in ein offline gemountetes Windows kopieren, aber nicht den
+laufenden Windows-Plug-and-Play-Dienst ersetzen. Das sichere Hinzufügen zum
+Windows Driver Store und das Binden an vorhandene Geräte übernimmt das native
+Windows-Werkzeug `pnputil`.
+
+Dafür wird
+[Install-LinboPatchlessTask.ps1](../windows/Install-LinboPatchlessTask.ps1)
+einmal mit Administratorrechten im Golden Image ausgeführt. Das Skript
+installiert keinen Gerätetreiber. Es schafft nur den kontrollierten
+Ausführungspfad:
+
+- persistenter Task `LINBO-Patchless-Driver-Install`, Trigger `AtStartup`
+- Ausführung als `SYSTEM` mit höchster Ausführungsstufe
+- fest hinterlegter, nur von SYSTEM und Administratoren änderbarer Runner
+- geschützte Verzeichnisse `C:\Drivers` und
+  `C:\ProgramData\LINBO-Patchless`
+- Projektmarker erst nach erfolgreicher Taskprüfung
+
+Diese Registrierung muss im laufenden Windows erfolgen und anschließend in
+das LINBO-Image übernommen werden. Danach ist weder eine Benutzeranmeldung
+noch ein erneuter manueller Windows-Schritt für jedes Treiberpaket nötig.
+
+Der LINBO-Hook kann im offline gemounteten Windows nur Taskdatei und exakten
+Projektmarker sehen. Er kann nicht prüfen, ob der Task später in Windows
+deaktiviert oder verändert wurde. Der Bootstrap verifiziert die Registrierung
+zum Erstellungszeitpunkt; der reale Testrollout muss ihren Zustand erneut
+kontrollieren.
+
+## Automatischer Ablauf
+
+1. LINBO stellt sein Hardwareinventar auf dem Server bereit.
+2. Ein Administrator erstellt daraus ein DMI-basiertes Treiberprofil und legt
+   signierte INF-Treiber darin ab.
+3. Die Image-Zuweisung erzeugt den nativen `<image>.driverpostsync`-Hook.
+4. Beim Sync mountet LINBO Windows unter `/mnt`, lädt passende Profile zunächst
+   in einen Staging-Cache und aktiviert sie erst nach erfolgreichem Transfer.
+5. Der Hook ersetzt `C:\Drivers\LINBO` und erzeugt dort
+   `pnputil-install.cmd`.
+6. Beim nächsten Windows-Start prüft der geschützte Runner Eigentümer und ACLs
+   und startet den Batch als `SYSTEM`.
+7. Der Batch führt sinngemäß
+   `pnputil /add-driver C:\Drivers\LINBO\*.inf /subdirs /install` aus.
+8. Bei Erfolg (Rückgabecode `0` oder `3010`) entfernt sich der Batch selbst.
+   Bei einem Fehler bleibt er für den nächsten Start erhalten.
+
+Die Diagnose bleibt über Neustarts hinweg unter
+`C:\ProgramData\LINBO-Patchless\driver-install.log` erhalten. Der LINBO-Teil
+protokolliert zusätzlich nach `/cache/linbo-driverpostsync.log`.
+
+## Was automatisch funktioniert
+
+- signierte INF-/Plug-and-Play-Treiber für die eingesetzte Windows-Version und
+  Architektur
+- Netzwerk-, Grafik-, Audio-, Chipsatz- und ähnliche Gerätetreiber, sofern
+  Windows bereits starten kann
+- mehrere INF-Dateien und Unterverzeichnisse innerhalb eines Pakets
+- Aktualisierungen durch Austausch des serverseitigen Profils und erneuten
+  Sync, ohne das Bootstrap-Skript erneut auszuführen
+
+Ob Windows einen Treiber tatsächlich bindet, entscheidet weiterhin anhand von
+Hardware-ID, Kompatibilität, Rangfolge und Signatur. Die Bereitstellung eines
+Pakets ist daher keine Garantie, dass ein unpassender oder unsignierter Treiber
+installiert wird.
+
+## Bewusste Grenzen
+
+- **Bootkritische Storage-Treiber:** Wenn Windows ohne den Treiber nicht bis
+  zum Task Scheduler startet, kommt der Startup-Task zu spät. Diese Treiber
+  müssen bereits im Golden Image vorhanden sein oder später über einen
+  getrennten Offline-DISM-Workflow eingebunden werden.
+- **Hersteller-Setup statt INF:** EXE-Pakete werden nur sicher entpackt. Ein
+  darin enthaltenes Hersteller-Setup wird nicht ausgeführt. Ohne extrahierbare
+  INF-Datei gibt es nichts für `pnputil` zu installieren.
+- **Zusatzanwendungen und Firmware:** Control Center, Tray-Tools, Dienste,
+  Firmware-Updater, Lizenzdialoge und andere OEM-Software sind nicht Teil des
+  INF-Treiberflusses.
+- **Falsches DMI-Profil:** Das heutige Matching wählt Pakete nach Hersteller und
+  Modell. Ein zukünftiger INF-/Hardware-ID-Abgleich soll Fehlzuordnungen noch
+  früher erkennen; bis dahin gehört ein Testclient zum Rollout.
+- **Fehlender SYSTEM-Task:** Der Kompatibilitätsfallback über `RunOnce` wird
+  erst bei einer Administratoranmeldung ausgeführt und ist kein vollständig
+  unbeaufsichtigter Pfad.
+
+## Prüfung vor dem Rollout
+
+Im vorbereiteten Golden Image:
+
+```powershell
+Get-ScheduledTask -TaskName LINBO-Patchless-Driver-Install
+Get-Content C:\ProgramData\LINBO-Patchless\startup-task-ready
+icacls C:\Drivers
+```
+
+Nach Sync und erstem Windows-Start auf einem Testclient:
+
+```powershell
+$task = Get-ScheduledTask -TaskName LINBO-Patchless-Driver-Install
+$task | Select-Object State
+$task.Principal | Format-List UserId, RunLevel
+$task.Actions | Format-List Execute, Arguments
+Get-ScheduledTaskInfo -TaskName LINBO-Patchless-Driver-Install |
+    Format-List LastRunTime, LastTaskResult
+
+icacls C:\Drivers
+if (Test-Path C:\Drivers\LINBO\pnputil-install.cmd) {
+    icacls C:\Drivers\LINBO\pnputil-install.cmd
+}
+Get-Content C:\ProgramData\LINBO-Patchless\driver-install.log
+pnputil /enum-drivers
+```
+
+Der Runner beendet sich bei einer unsicheren Eigentümer-/ACL-Situation mit
+Code `5`, noch bevor der Batch und damit das Windows-Treiberlog gestartet wird.
+In diesem Fall sind `LastTaskResult`, `icacls` und das LINBO-Log die
+entscheidenden Diagnosen. Zusätzlich Gerätemanager und Treiberbestand prüfen.
+Erst danach sollte das Profil auf weitere Geräte oder Räume ausgerollt werden.

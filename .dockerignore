@@ -1,0 +1,15 @@
+node_modules
+.git
+.agents
+.codex
+.claude
+.omc
+coverage
+tests
+*.md
+.env*
+jest.config.js
+docker-compose.yml
+test-data
+agents
+.github

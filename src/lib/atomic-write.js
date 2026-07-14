@@ -10,28 +10,40 @@ const crypto = require('crypto');
 /**
  * Write content atomically: write to tmp file, datasync, rename to target, dir-fsync.
  * @param {string} filepath - Target file path
- * @param {string} content - File content
+ * @param {string|Buffer} content - File content
+ * @param {number} [mode] - Optional final POSIX mode
  */
-async function atomicWrite(filepath, content) {
+async function atomicWrite(filepath, content, mode) {
   const dir = path.dirname(filepath);
-  const tmp = `${filepath}.tmp.${process.pid}`;
+  const tmp = `${filepath}.tmp.${process.pid}.${crypto.randomBytes(8).toString('hex')}`;
 
   await fsp.mkdir(dir, { recursive: true });
 
-  const fd = await fsp.open(tmp, 'w');
   try {
-    await fd.writeFile(content);
-    await fd.datasync();
-  } finally {
-    await fd.close();
+    const fd = await fsp.open(tmp, 'wx', mode ?? 0o666);
+    try {
+      await fd.writeFile(content);
+      if (mode !== undefined) await fd.chmod(mode);
+      await fd.datasync();
+    } finally {
+      await fd.close();
+    }
+  } catch (error) {
+    await fsp.unlink(tmp).catch(() => {});
+    throw error;
   }
 
-  await fsp.rename(tmp, filepath);
+  try {
+    await fsp.rename(tmp, filepath);
+  } catch (error) {
+    await fsp.unlink(tmp).catch(() => {});
+    throw error;
+  }
 
   // Directory fsync: ensures the rename entry is persisted to disk
   const dirFd = await fsp.open(dir, 'r');
   try {
-    await dirFd.datasync();
+    await dirFd.sync();
   } finally {
     await dirFd.close();
   }
