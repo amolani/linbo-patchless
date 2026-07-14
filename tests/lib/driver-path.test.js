@@ -15,6 +15,20 @@ function getModule() {
   return require('../../src/lib/driver-path');
 }
 
+describe('archiveMaxExtractedBytes', () => {
+  test('defaults to 8 GiB and accepts lower whole-GiB limits', () => {
+    const { archiveMaxExtractedBytes, MAX_ARCHIVE_EXTRACTED_BYTES } = getModule();
+    expect(MAX_ARCHIVE_EXTRACTED_BYTES).toBe(8 * 1024 * 1024 * 1024);
+    expect(archiveMaxExtractedBytes('4')).toBe(4 * 1024 * 1024 * 1024);
+  });
+
+  test.each(['0', '9', '1.5', 'unlimited'])('rejects unsafe limit value %p', value => {
+    const { archiveMaxExtractedBytes } = getModule();
+    expect(() => archiveMaxExtractedBytes(value))
+      .toThrow(/PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB/);
+  });
+});
+
 describe('sanitizeName', () => {
   test('accepts valid names', () => {
     const { sanitizeName } = getModule();

@@ -578,8 +578,11 @@ if (require.main === module) {
       logger.info('  Health: http://localhost:%d/health', PORT);
     });
 
-    // Request timeout (5 min for large archive uploads)
-    server.timeout = 300000;
+    // A large driver archive is uploaded, integrity-tested and extracted in
+    // one request. Keep the normal header timeout, but allow that bounded
+    // operation enough time to complete on a school LAN.
+    server.requestTimeout = 30 * 60 * 1000;
+    server.timeout = 5 * 60 * 1000;
 
     // Graceful shutdown
     function gracefulShutdown(signal) {

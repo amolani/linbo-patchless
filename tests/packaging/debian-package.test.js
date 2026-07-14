@@ -181,6 +181,7 @@ describe('Debian package', () => {
     expect(configurator).toContain('DEFAULT_PATCHLESS_HOST="127.0.0.1"');
     expect(configurator).toContain('ensure_env PATCHLESS_HOST "$DEFAULT_PATCHLESS_HOST"');
     expect(configurator).toContain('ensure_env PATCHLESS_ALLOWED_HOSTS "$DEFAULT_PATCHLESS_HOST"');
+    expect(configurator).toContain('ensure_env PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB "8"');
     expect(configurator).toContain('chown "$SERVICE_USER":"$SERVICE_GROUP" "$CLIENT_KEY"');
     expect(configurator).toContain('chmod 0600 "$CLIENT_KEY"');
     expect(configurator).toContain('single_quote = sprintf("%c", 39)');

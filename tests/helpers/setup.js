@@ -44,6 +44,7 @@ function createTestEnv() {
     'PATCHLESS_ALLOWED_HOSTS',
     'PATCHLESS_ALLOW_PLAINTEXT_REMOTE',
     'PATCHLESS_HOST',
+    'PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB',
     'TRUST_PROXY',
   ];
   const previousEnv = Object.fromEntries(managedEnv.map(key => [key, process.env[key]]));
@@ -89,6 +90,7 @@ function createTestEnv() {
   delete process.env.PATCHLESS_ALLOWED_HOSTS;
   delete process.env.PATCHLESS_ALLOW_PLAINTEXT_REMOTE;
   delete process.env.PATCHLESS_HOST;
+  delete process.env.PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB;
   delete process.env.TRUST_PROXY;
 
   return {

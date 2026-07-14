@@ -33,8 +33,11 @@ Proof-of-Concept ohne echte Zugangsdaten.
   bestätigt.
 - Der SSH-Key kann sich als root an gestarteten LINBO-Clients anmelden. Deshalb
   sind Ziel-CIDRs, strikte Hostkey-Prüfung und restriktive Dateirechte zwingend.
-- Archive und Dateipfade werden validiert und begrenzt. Trotzdem sollte der freie
-  Platz von `/tmp` und `/srv/linbo` überwacht werden.
+- Archive und Dateipfade werden validiert und begrenzt. Uploads dürfen maximal
+  2 GiB, der entpackte Inhalt standardmäßig maximal 8 GiB groß sein. Vor der
+  Extraktion wird zusätzlicher Speicher für atomischen Import und Rollback
+  reserviert. Trotzdem sollte der freie Platz von `/tmp` und `/srv/linbo`
+  überwacht werden.
 - Der Dienst benötigt Schreibzugriff auf Image-Verzeichnisse, um
   `.driverpostsync` atomisch zu ersetzen. Die Dateisystem-ACL kann technisch auch
   qcow2-Dateien umbenennen oder entfernen. Zusammen mit dem root-fähigen

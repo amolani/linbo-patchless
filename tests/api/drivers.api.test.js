@@ -386,6 +386,33 @@ describe('File operations', () => {
     const fileNames = files.map(f => f.name || f.path);
     expect(fileNames).toContain('test-driver.inf');
   });
+
+  test('preserves expanded-archive limit details in the API response', async () => {
+    const driversService = require('../../src/services/drivers.service');
+    const details = {
+      actualBytes: 9 * 1024 * 1024 * 1024,
+      maxBytes: 8 * 1024 * 1024 * 1024,
+    };
+    const failure = Object.assign(new Error('Archive expands beyond the configured limit'), {
+      statusCode: 413,
+      code: 'ARCHIVE_EXTRACTED_TOO_LARGE',
+      details,
+    });
+    const extractSpy = jest.spyOn(driversService, 'extractArchive').mockRejectedValue(failure);
+
+    try {
+      const res = await apiRequest(agent.post('/api/v1/drivers/profiles/AnyProfile/extract'))
+        .attach('file', Buffer.from('archive fixture'), 'drivers.exe');
+      expect(res.status).toBe(413);
+      expect(res.body.error).toEqual({
+        code: 'ARCHIVE_EXTRACTED_TOO_LARGE',
+        message: failure.message,
+        details,
+      });
+    } finally {
+      extractSpy.mockRestore();
+    }
+  });
 });
 
 describe('Match.conf operations', () => {

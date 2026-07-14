@@ -12,7 +12,14 @@ const path = require('path');
 const crypto = require('crypto');
 const { pipeline } = require('stream/promises');
 const yauzl = require('yauzl');
-const { DRIVERS_BASE, sanitizeName, sanitizeRelativePath, resolveAndValidate, MAX_ZIP_ENTRIES, MAX_ZIP_SIZE } = require('../lib/driver-path');
+const {
+  DRIVERS_BASE,
+  sanitizeName,
+  sanitizeRelativePath,
+  resolveAndValidate,
+  MAX_ZIP_ENTRIES,
+  MAX_ARCHIVE_EXTRACTED_BYTES,
+} = require('../lib/driver-path');
 const { IMAGES_DIR, IMAGE_EXTS } = require('../lib/image-path');
 const { listDirRecursive, countFiles, getDirSize } = require('../lib/driver-fs');
 const sshService = require('./ssh.service');
@@ -1581,6 +1588,24 @@ function invalidArchive(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
 
+function extractedArchiveTooLarge(archiveLabel, actualBytes) {
+  const actualMiB = Math.ceil(actualBytes / 1024 / 1024);
+  const maximumMiB = Math.round(MAX_ARCHIVE_EXTRACTED_BYTES / 1024 / 1024);
+  return Object.assign(
+    invalidArchive(
+      `${archiveLabel} uncompressed size too large: ${actualMiB} MiB (max ${maximumMiB} MiB)`,
+      413
+    ),
+    {
+      code: 'ARCHIVE_EXTRACTED_TOO_LARGE',
+      details: {
+        actualBytes,
+        maxBytes: MAX_ARCHIVE_EXTRACTED_BYTES,
+      },
+    }
+  );
+}
+
 function wrapArchiveError(prefix, error, statusCode = 400) {
   if (error?.statusCode) return error;
   const rawDetail = String(error?.stderr || error?.message || 'unknown error').trim();
@@ -1633,11 +1658,11 @@ function checkArchiveLimits(entryCount, totalUncompressed, archiveLabel) {
   if (!Number.isSafeInteger(entryCount) || entryCount > MAX_ZIP_ENTRIES) {
     throw invalidArchive(`${archiveLabel} contains too many entries: ${entryCount} (max ${MAX_ZIP_ENTRIES})`);
   }
-  if (!Number.isSafeInteger(totalUncompressed) || totalUncompressed > MAX_ZIP_SIZE) {
-    throw invalidArchive(
-      `${archiveLabel} uncompressed size too large: ${Math.round(totalUncompressed / 1024 / 1024)}MB ` +
-      `(max ${Math.round(MAX_ZIP_SIZE / 1024 / 1024)}MB)`
-    );
+  if (!Number.isSafeInteger(totalUncompressed) || totalUncompressed < 0) {
+    throw invalidArchive(`${archiveLabel} contains an invalid uncompressed size`);
+  }
+  if (totalUncompressed > MAX_ARCHIVE_EXTRACTED_BYTES) {
+    throw extractedArchiveTooLarge(archiveLabel, totalUncompressed);
   }
 }
 
@@ -1785,12 +1810,11 @@ async function inspectZipArchive(archivePath) {
       for await (const chunk of stream) {
         entryBytes += chunk.length;
         actualUncompressed += chunk.length;
-        if (actualUncompressed > MAX_ZIP_SIZE || Date.now() > deadline) {
-          throw invalidArchive(
-            actualUncompressed > MAX_ZIP_SIZE
-              ? 'ZIP expands beyond the configured size limit'
-              : 'ZIP validation timed out'
-          );
+        if (actualUncompressed > MAX_ARCHIVE_EXTRACTED_BYTES) {
+          throw extractedArchiveTooLarge('ZIP', actualUncompressed);
+        }
+        if (Date.now() > deadline) {
+          throw invalidArchive('ZIP validation timed out');
         }
       }
       if (entryBytes !== entry.uncompressedSize) {

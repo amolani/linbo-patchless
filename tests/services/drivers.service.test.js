@@ -1250,6 +1250,24 @@ describe('extractArchive', () => {
     expect(() => _testingArchive.parse7zTechnicalListing(linkListing)).toThrow(/symbolic or hard link/);
   });
 
+  test('reports a configured expanded-size limit as a structured 413 error', () => {
+    process.env.PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB = '4';
+    jest.resetModules();
+    const { _testingArchive } = getModule();
+    const tooLarge = 4 * 1024 * 1024 * 1024 + 1;
+    try {
+      _testingArchive.parseInnoListing(`${tooLarge} driver.inf`);
+      throw new Error('Expected oversized archive listing to be rejected');
+    } catch (error) {
+      expect(error.statusCode).toBe(413);
+      expect(error.code).toBe('ARCHIVE_EXTRACTED_TOO_LARGE');
+      expect(error.details).toEqual({
+        actualBytes: tooLarge,
+        maxBytes: 4 * 1024 * 1024 * 1024,
+      });
+    }
+  });
+
   test('rejects 7-Zip versions older than 25.01 before listing the archive', async () => {
     const childProcess = require('child_process');
     const execSpy = jest.spyOn(childProcess, 'execFile').mockImplementation((command, args, options, callback) => {

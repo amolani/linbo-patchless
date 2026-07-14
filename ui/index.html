@@ -302,6 +302,19 @@
     .upload-box { margin-bottom: 0.9rem; padding: 0.9rem; border: 1px dashed #a9bddb; border-radius: 10px; background: #f8fbff; }
     .upload-box label { display: block; margin-bottom: 0.6rem; font-size: 0.82rem; font-weight: 750; }
     .upload-box .input { background: #fff; }
+    .transfer-progress { margin-top: 0.85rem; padding: 0.8rem; border: 1px solid #bfdbfe; border-radius: 10px; background: #f8fbff; }
+    .transfer-progress[hidden] { display: none; }
+    .transfer-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; color: #1e3a5f; font-size: 0.79rem; }
+    .transfer-progress-head strong { overflow-wrap: anywhere; }
+    .transfer-progress-percent { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-weight: 800; }
+    .transfer-progress-track { position: relative; height: 10px; margin-top: 0.6rem; overflow: hidden; border-radius: 999px; background: #dbeafe; }
+    .transfer-progress-bar { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--primary); transition: width 0.18s ease; }
+    .transfer-progress-track.is-indeterminate .transfer-progress-bar { width: 34%; animation: archive-progress 1.25s ease-in-out infinite; }
+    .transfer-progress[data-state="success"] { border-color: #bbf7d0; background: #f0fdf4; }
+    .transfer-progress[data-state="success"] .transfer-progress-bar { background: var(--success); }
+    .transfer-progress[data-state="error"] { border-color: #fecdd3; background: #fff1f2; }
+    .transfer-progress[data-state="error"] .transfer-progress-bar { background: var(--danger); }
+    @keyframes archive-progress { from { transform: translateX(-115%); } to { transform: translateX(310%); } }
 
     table { width: 100%; border-collapse: collapse; }
     th, td { padding: 0.75rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
@@ -524,7 +537,20 @@
                   <input class="input" id="archiveFile" type="file" accept=".zip,.7z,.exe,application/zip,application/x-7z-compressed" required>
                   <div class="help">ZIP, 7z oder selbstentpackende EXE-Datei. Das Paket wird in dieses Profil entpackt.</div>
                 </div>
-                <button class="btn btn-primary" id="extractButton" type="submit">Paket hochladen und entpacken</button>
+                <div class="actions">
+                  <button class="btn btn-primary" id="extractButton" type="submit">Paket hochladen und entpacken</button>
+                  <button class="btn btn-secondary" id="cancelExtractButton" type="button" hidden>Upload abbrechen</button>
+                </div>
+                <div class="transfer-progress" id="archiveProgress" data-state="active" hidden>
+                  <div class="transfer-progress-head">
+                    <strong id="archiveProgressTitle" aria-live="polite">Upload wird vorbereitet …</strong>
+                    <span class="transfer-progress-percent" id="archiveProgressPercent">0 %</span>
+                  </div>
+                  <div class="transfer-progress-track" id="archiveProgressTrack" role="progressbar" aria-label="Fortschritt des Treiberpakets" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <span class="transfer-progress-bar" id="archiveProgressBar"></span>
+                  </div>
+                  <div class="help" id="archiveProgressDetail">Bitte diese Seite während des Uploads geöffnet lassen.</div>
+                </div>
               </form>
 
               <details class="advanced-details">
@@ -673,6 +699,7 @@
       detailRequest: 0,
       logLines: ['Bereit.'],
     };
+    let activeArchiveRequest = null;
 
     const byId = (id) => document.getElementById(id);
 
@@ -773,16 +800,66 @@
       return payload ? payload.data : null;
     }
 
+    function uploadApiData(path, body, handlers = {}) {
+      const request = new XMLHttpRequest();
+      const promise = new Promise((resolve, reject) => {
+        // Firefox and some older browser engines require upload listeners to
+        // be registered before open() for reliable progress notifications.
+        request.upload.addEventListener('progress', (event) => {
+          if (handlers.onProgress) handlers.onProgress(event.loaded, event.total, event.lengthComputable);
+        });
+        request.upload.addEventListener('load', () => {
+          if (handlers.onUploadComplete) handlers.onUploadComplete();
+        });
+        request.open('POST', API + path, true);
+        request.setRequestHeader('Accept', 'application/json');
+        request.withCredentials = true;
+        request.addEventListener('error', () => {
+          reject(new ApiError('Die Verbindung zum Server wurde unterbrochen.', 0, 'NETWORK_ERROR'));
+        });
+        request.addEventListener('abort', () => {
+          reject(new ApiError('Der Upload wurde abgebrochen.', 0, 'UPLOAD_ABORTED'));
+        });
+        request.addEventListener('load', () => {
+          let payload = null;
+          if (request.responseText) {
+            try { payload = JSON.parse(request.responseText); } catch (_) {
+              reject(new ApiError('Der Server hat keine gültige JSON-Antwort geliefert.', request.status, 'INVALID_RESPONSE'));
+              return;
+            }
+          }
+          if (request.status < 200 || request.status >= 300 || (payload && payload.error)) {
+            const remote = payload && payload.error ? payload.error : {};
+            reject(new ApiError(remote.message || request.statusText || 'API-Anfrage fehlgeschlagen', request.status, remote.code, remote.details));
+            return;
+          }
+          resolve(payload ? payload.data : null);
+        });
+        request.send(body);
+      });
+      return { request, promise };
+    }
+
     function friendlyError(error) {
       if (!(error instanceof ApiError)) return error && error.message ? error.message : String(error);
       if (error.status === 0) return error.message;
+      if (error.code === 'ARCHIVE_EXTRACTED_TOO_LARGE') {
+        const actual = Number(error.details && error.details.actualBytes);
+        const maximum = Number(error.details && error.details.maxBytes);
+        if (Number.isFinite(actual) && Number.isFinite(maximum)) {
+          return 'Der entpackte Inhalt ist ' + formatBytes(actual) + ' groß; erlaubt sind höchstens ' +
+            formatBytes(maximum) + '.';
+        }
+        return 'Der entpackte Inhalt überschreitet das konfigurierte Archivlimit.';
+      }
       if (error.status === 401) return 'Anfrage nicht autorisiert: ' + error.message;
       if (error.status === 403) return 'Zugriff verweigert: ' + error.message;
       if (error.status === 404) return 'Nicht gefunden: ' + error.message;
       if (error.status === 409) return 'Konflikt: ' + error.message;
-      if (error.status === 413) return 'Die hochgeladene Datei ist zu groß.';
+      if (error.status === 413) return 'Das hochgeladene Archiv überschreitet das Limit von 2 GiB.';
       if (error.status === 429) return 'Zu viele Anfragen. Bitte kurz warten und erneut versuchen.';
       if (error.status === 502 || error.status === 504) return 'Der LINBO-Client ist per SSH nicht erreichbar: ' + error.message;
+      if (error.status === 507) return 'Nicht genügend freier Speicher für sicheres Entpacken: ' + error.message;
       if (error.status >= 500) return 'Serverfehler: ' + error.message;
       return error.message + (error.code ? ' (' + error.code + ')' : '');
     }
@@ -812,6 +889,39 @@
       let index = 0;
       while (current >= 1024 && index < units.length - 1) { current /= 1024; index += 1; }
       return current.toLocaleString('de-DE', { maximumFractionDigits: current < 10 ? 2 : 1 }) + ' ' + units[index];
+    }
+
+    function formatDuration(milliseconds) {
+      const seconds = Math.max(0, Math.round(Number(milliseconds) / 1000));
+      if (seconds < 60) return seconds + ' s';
+      const minutes = Math.floor(seconds / 60);
+      const rest = seconds % 60;
+      return minutes + ' min ' + String(rest).padStart(2, '0') + ' s';
+    }
+
+    function setArchiveProgress(title, detail, percent = null, stateName = 'active') {
+      const container = byId('archiveProgress');
+      const track = byId('archiveProgressTrack');
+      const normalized = Number.isFinite(Number(percent))
+        ? Math.max(0, Math.min(100, Number(percent)))
+        : null;
+      container.hidden = false;
+      container.dataset.state = stateName;
+      if (byId('archiveProgressTitle').textContent !== title) {
+        byId('archiveProgressTitle').textContent = title;
+      }
+      byId('archiveProgressDetail').textContent = detail;
+      track.classList.toggle('is-indeterminate', normalized === null);
+      if (normalized === null) {
+        track.removeAttribute('aria-valuenow');
+        byId('archiveProgressPercent').textContent = '';
+        byId('archiveProgressBar').style.width = '';
+      } else {
+        const rounded = Math.round(normalized);
+        track.setAttribute('aria-valuenow', String(rounded));
+        byId('archiveProgressPercent').textContent = rounded + ' %';
+        byId('archiveProgressBar').style.width = normalized + '%';
+      }
     }
 
     function setTableMessage(tbody, columns, message) {
@@ -1121,6 +1231,10 @@
     }
 
     async function openProfile(name) {
+      if (activeArchiveRequest) {
+        showNotice('Das aktuelle Treiberpaket wird noch verarbeitet. Bitte den Vorgang zuerst abschließen oder den Upload abbrechen.', 'info');
+        return;
+      }
       state.selectedName = name;
       byId('overviewView').hidden = true;
       byId('profileDetail').hidden = false;
@@ -1133,6 +1247,10 @@
     }
 
     function closeProfile() {
+      if (activeArchiveRequest) {
+        showNotice('Das aktuelle Treiberpaket wird noch verarbeitet. Bitte den Vorgang zuerst abschließen oder den Upload abbrechen.', 'info');
+        return;
+      }
       state.detailRequest += 1;
       state.selectedName = null;
       byId('profileDetail').hidden = true;
@@ -1487,23 +1605,106 @@
         showNotice('Unterstützt werden nur Dateien mit .zip, .7z oder .exe.', 'error', true);
         return;
       }
+      if (file.size > 2 * 1024 * 1024 * 1024) {
+        showNotice('Das Archiv ist größer als das Upload-Limit von 2 GiB.', 'error', true);
+        return;
+      }
+      if (activeArchiveRequest) {
+        showNotice('Es wird bereits ein Treiberpaket hochgeladen.', 'info');
+        return;
+      }
+
       const formData = new FormData();
       formData.append('file', file);
       const button = byId('extractButton');
-      await withBusy(button, 'Entpacke …', async () => {
-        log('Entpacke ' + file.name + ' in Profil ' + name + ' …');
-        try {
-          const result = await apiData('/profiles/' + encodeURIComponent(name) + '/extract', { method: 'POST', body: formData });
-          const count = result && Number.isFinite(Number(result.entryCount)) ? Number(result.entryCount) : 0;
-          const size = result ? formatBytes(result.totalUncompressed) : '–';
-          showNotice('Archiv entpackt: ' + count + ' Einträge, ' + size + '.', 'success');
-          log('Archiv entpackt: ' + file.name + ' (' + count + ' Einträge, ' + size + ')');
-          input.value = '';
-          await refreshAfterFileChange(name);
-        } catch (error) {
+      const cancelButton = byId('cancelExtractButton');
+      const originalButtonText = button.textContent;
+      const uploadStartedAt = Date.now();
+      let processingStartedAt = null;
+      let processingTimer = null;
+      let lastPercent = 0;
+
+      button.disabled = true;
+      button.textContent = 'Upload 0 %';
+      input.disabled = true;
+      cancelButton.hidden = false;
+      cancelButton.disabled = false;
+      setArchiveProgress(
+        'Treiberpaket für „' + name + '“ wird hochgeladen',
+        '0 B von ' + formatBytes(file.size) + ' · Bitte diese Seite geöffnet lassen.',
+        0,
+      );
+      log('Lade Archiv ' + file.name + ' (' + formatBytes(file.size) + ') in Profil ' + name + ' hoch …');
+
+      const updateProcessingStatus = () => {
+        const elapsed = Date.now() - processingStartedAt;
+        setArchiveProgress(
+          'Upload für „' + name + '“ abgeschlossen – Server verarbeitet das Archiv',
+          'Integrität, Inhalt und freier Speicher werden geprüft; anschließend wird entpackt. Verarbeitungszeit: ' + formatDuration(elapsed) + '.',
+          null,
+        );
+      };
+
+      const upload = uploadApiData('/profiles/' + encodeURIComponent(name) + '/extract', formData, {
+        onProgress: (loaded, total, lengthComputable) => {
+          const elapsedSeconds = Math.max((Date.now() - uploadStartedAt) / 1000, 0.001);
+          const speed = loaded / elapsedSeconds;
+          const effectiveTotal = lengthComputable && total > 0 ? total : file.size;
+          const percent = effectiveTotal > 0 ? Math.min(100, loaded / effectiveTotal * 100) : null;
+          if (percent !== null) lastPercent = percent;
+          const details = [
+            formatBytes(Math.min(loaded, effectiveTotal)) + ' von ' + formatBytes(effectiveTotal),
+            formatBytes(speed) + '/s',
+            'verstrichen: ' + formatDuration(Date.now() - uploadStartedAt),
+          ];
+          if (percent !== null && speed > 0 && loaded < effectiveTotal) {
+            details.push('noch ca. ' + formatDuration((effectiveTotal - loaded) / speed * 1000));
+          }
+          setArchiveProgress('Treiberpaket für „' + name + '“ wird hochgeladen', details.join(' · '), percent);
+          button.textContent = percent === null ? 'Lade hoch …' : 'Upload ' + Math.round(percent) + ' %';
+        },
+        onUploadComplete: () => {
+          if (processingStartedAt !== null) return;
+          processingStartedAt = Date.now();
+          cancelButton.hidden = true;
+          cancelButton.disabled = true;
+          button.textContent = 'Prüfe und entpacke …';
+          log('Upload abgeschlossen: ' + file.name + '. Der Server prüft und entpackt das Archiv …');
+          updateProcessingStatus();
+          processingTimer = window.setInterval(updateProcessingStatus, 1000);
+        },
+      });
+      activeArchiveRequest = upload.request;
+
+      try {
+        const result = await upload.promise;
+        const count = result && Number.isFinite(Number(result.entryCount)) ? Number(result.entryCount) : 0;
+        const size = result ? formatBytes(result.totalUncompressed) : '–';
+        setArchiveProgress('Treiberpaket ist bereit', count + ' Einträge wurden verarbeitet · ' + size + '.', 100, 'success');
+        showNotice('Archiv entpackt: ' + count + ' Einträge, ' + size + '.', 'success');
+        log('Archiv entpackt: ' + file.name + ' (' + count + ' Einträge, ' + size + ')');
+        input.value = '';
+        await refreshAfterFileChange(name);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'UPLOAD_ABORTED') {
+          setArchiveProgress('Upload abgebrochen', 'Es wurden keine Treiber aus diesem Upload übernommen.', lastPercent, 'error');
+          showNotice('Der Upload wurde abgebrochen.', 'info');
+          log('Upload abgebrochen: ' + file.name);
+        } else {
+          const message = friendlyError(error);
+          const errorPercent = processingStartedAt === null ? lastPercent : 100;
+          setArchiveProgress('Archiv konnte nicht verarbeitet werden', message, errorPercent, 'error');
           reportError('Archiv konnte nicht entpackt werden', error);
         }
-      });
+      } finally {
+        if (processingTimer) window.clearInterval(processingTimer);
+        activeArchiveRequest = null;
+        button.disabled = false;
+        button.textContent = originalButtonText;
+        input.disabled = false;
+        cancelButton.hidden = true;
+        cancelButton.disabled = false;
+      }
     }
 
     async function deleteFile(path) {
@@ -1556,6 +1757,14 @@
       });
       byId('uploadForm').addEventListener('submit', uploadDriver);
       byId('extractForm').addEventListener('submit', extractArchive);
+      byId('cancelExtractButton').addEventListener('click', () => {
+        if (activeArchiveRequest) activeArchiveRequest.abort();
+      });
+      window.addEventListener('beforeunload', (event) => {
+        if (!activeArchiveRequest) return;
+        event.preventDefault();
+        event.returnValue = '';
+      });
       byId('filesRefreshButton').addEventListener('click', () => {
         if (state.selectedName) loadFiles(state.selectedName);
       });

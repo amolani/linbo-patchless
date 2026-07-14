@@ -14,6 +14,52 @@ INF-Treiber mit `pnputil` als `SYSTEM`.
 > Das Projekt ist noch jung. Vor dem Einsatz in produktiven Schulen sollten
 > Backup, Testimage und ein gestufter Rollout eingeplant werden.
 
+## Schnellstart: installieren und nutzen
+
+Voraussetzung ist derzeit ein linuxmuster-7.4-Server auf Ubuntu 26.04 mit
+`linuxmuster-linbo7 >= 4.3.33-0`. Das Debian-Paket wird direkt auf diesem Server
+mit APT installiert:
+
+```bash
+sudo apt install ./linbo-patchless_1.0.5_all.deb
+systemctl status linbo-patchless --no-pager
+```
+
+Bei einer frischen Installation erkennt das Paket die interne Server-IP und
+richtet den Dienst automatisch ein. Danach im Admin-Netz
+`http://<server-ip>:3001/` öffnen, beispielsweise
+`http://10.0.0.14:3001/`. Die Beispiel-IP ist nicht fest programmiert.
+
+Für den ersten produktiven Durchlauf:
+
+1. In Windows das Golden Image starten, in der Patchless-Oberfläche
+   `Install-LinboPatchlessTask.ps1` herunterladen und einmal in einer als
+   Administrator gestarteten PowerShell ausführen:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass
+   .\Install-LinboPatchlessTask.ps1
+   ```
+
+2. Diese Windows-Änderung anschließend wie gewohnt in das LINBO-Golden-Image
+   übernehmen. Dieser Schritt ist nur einmal pro Image nötig; das Skript
+   installiert noch keine Treiber.
+3. In Patchless „Neues Profil“ wählen und das gewünschte, aus den
+   LINBO-Inventaren gruppierte Hardwaremodell auswählen.
+4. Ein Treiberpaket als ZIP, 7z oder EXE hochladen, `match.conf` prüfen und das
+   Profil dem gewünschten Windows-Image zuweisen.
+5. Zunächst einen Testclient mit LINBO synchronisieren und Windows starten.
+   Der vorbereitete SYSTEM-Task übernimmt passende signierte INF-Treiber
+   automatisch mit `pnputil`.
+6. Das Ergebnis im Windows-Gerätemanager und in
+   `C:\ProgramData\LINBO-Patchless\driver-install.log` prüfen. Der LINBO-Teil
+   protokolliert zusätzlich nach `/cache/linbo-driverpostsync.log`.
+
+Spätere Treiberpakete werden nur noch in der Weboberfläche aktualisiert. Das
+PowerShell-Skript muss nicht für jeden Client oder jedes Paket erneut laufen.
+Bei einem Programmupdate wird das neue `.deb` wieder mit `apt install ./...`
+installiert; Profile und Hostkonfiguration bleiben erhalten.
+
 ## Funktionsumfang
 
 - vorhandene LINBO-Inventare aus
@@ -118,7 +164,7 @@ ausgeführt, sondern mit APT installiert, damit alle Systemabhängigkeiten
 aufgelöst werden:
 
 ```bash
-sudo apt install ./linbo-patchless_1.0.1_all.deb
+sudo apt install ./linbo-patchless_1.0.5_all.deb
 ```
 
 Das Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten und
@@ -246,6 +292,20 @@ Taskstatus muss deshalb beim Testrollout erneut kontrolliert werden.
    unter `C:\ProgramData\LINBO-Patchless\driver-install.log` und den
    Gerätemanager prüfen.
 
+Beim Archivupload zeigt die Oberfläche den echten Übertragungsfortschritt mit
+Prozent, Datenmenge, Geschwindigkeit und Restzeitschätzung. Sobald alle Bytes
+auf dem Server liegen, wechselt sie in die Phase „prüfen und entpacken“ und
+zeigt deren Laufzeit. Für diesen serverseitigen Teil gibt es bewusst keine
+erfundene Prozentzahl: Integritätstest und Extraktionswerkzeug liefern derzeit
+keinen verlässlichen Teilfortschritt.
+
+Ein hochgeladenes Archiv darf höchstens 2 GiB groß sein. Der entpackte Inhalt
+ist standardmäßig auf 8 GiB begrenzt; diese Schranke schützt vor Archivbomben
+und kann mit `PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB` auf einen ganzzahligen Wert
+von 1 bis 8 GiB abgesenkt werden. Für den atomischen, rückrollbaren Import prüft
+Patchless vorab den freien Speicher und benötigt ungefähr das Doppelte der
+entpackten Größe, die Größe des vorhandenen Profils und 512 MiB Reserve.
+
 Der dabei intern verwendete Host ist nur eine Hardwareprobe: Sein Hostname wird
 nicht im Profil gespeichert. Patchless übernimmt ausschließlich DMI-Hersteller
 und -Modell. Nach der Zuweisung zu einem LINBO-Image wird das Profil automatisch
@@ -327,6 +387,7 @@ Besonders wichtig:
 | `HWINFO_STALE_HOURS` | Inventaralter bis Warnung, Standard 168 |
 | `SSH_ALLOWED_CIDRS` | erlaubte Zielnetze für privilegierte Live-Scans |
 | `SSH_STRICT_HOST_KEY` | standardmäßig strikt; Installer setzt Fingerprint |
+| `PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB` | maximales entpacktes Archiv, ganzzahlig 1–8 GiB; Standard 8 |
 | `SEVEN_ZIP_BIN` | automatisch erkanntes `7zz` oder `7z`, mindestens 25.01 |
 
 ## Betrieb und Diagnose

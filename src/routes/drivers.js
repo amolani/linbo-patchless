@@ -19,6 +19,14 @@ const logger = require('../lib/logger');
 const { upload: uploadLimiter } = require('../middleware/rate-limit');
 const { assertAllowedClientIp } = require('../lib/network');
 
+const ARCHIVE_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
+
+function allowLongArchiveRequest(req, res, next) {
+  req.setTimeout(ARCHIVE_REQUEST_TIMEOUT_MS);
+  res.setTimeout(ARCHIVE_REQUEST_TIMEOUT_MS);
+  next();
+}
+
 // =============================================================================
 // Multer Configuration
 // =============================================================================
@@ -452,9 +460,12 @@ router.post(
  *       200: { description: Archive extracted successfully }
  *       400: { description: No file uploaded or invalid archive format }
  *       404: { description: Profile not found }
+ *       413: { description: Uploaded or expanded archive exceeds its configured limit }
+ *       507: { description: Insufficient storage for safe extraction and rollback }
  */
 router.post(
   '/profiles/:name/extract',
+  allowLongArchiveRequest,
   uploadLimiter,
   upload.single('file'),
   async (req, res, next) => {
@@ -481,7 +492,13 @@ router.post(
         return res.status(409).json({ error: { code: 'EXTRACTION_IN_PROGRESS', message: error.message } });
       }
       if (error.statusCode === 413) {
-        return res.status(413).json({ error: { code: 'ARCHIVE_TOO_LARGE', message: error.message } });
+        return res.status(413).json({
+          error: {
+            code: error.code || 'ARCHIVE_TOO_LARGE',
+            message: error.message,
+            ...(error.details ? { details: error.details } : {}),
+          },
+        });
       }
       if (error.statusCode === 503) {
         return res.status(503).json({ error: { code: 'EXTRACTOR_UNAVAILABLE', message: error.message } });

@@ -1,4 +1,4 @@
-.TH LINBO-PATCHLESS-CONFIGURE 8 "July 2026" "linbo-patchless 1.0.4" "System Administration"
+.TH LINBO-PATCHLESS-CONFIGURE 8 "July 2026" "linbo-patchless 1.0.5" "System Administration"
 .SH NAME
 linbo-patchless-configure \- configure LINBO Patchless on a linuxmuster server
 .SH SYNOPSIS
@@ -35,6 +35,17 @@ Restart the service with
 after changing the file. Bind to the concrete internal address rather than
 0.0.0.0. Patchless does not provide user authentication, so firewall or VLAN
 policy must prevent untrusted clients from reaching the port.
+.SH ARCHIVE LIMITS
+Driver archives may be at most 2 GiB while uploaded. Their expanded contents
+are limited to 8 GiB by default. The root-owned environment file may lower this
+limit to a whole number from 1 through 8 GiB, for example:
+.PP
+.nf
+PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB=4
+.fi
+.PP
+Patchless also verifies that enough storage is available for extraction, an
+atomic profile replacement, rollback, and a 512 MiB safety reserve.
 .SH FILES
 .TP
 .I /etc/linbo-patchless/env

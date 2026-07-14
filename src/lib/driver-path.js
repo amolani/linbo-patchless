@@ -15,7 +15,30 @@ const LINBO_DIR = process.env.LINBO_DIR || process.env.SRV_LINBO_DIR || '/srv/li
 const DRIVERS_BASE = process.env.DRIVERS_BASE || process.env.PATCHCLASS_BASE || path.join(LINBO_DIR, 'drivers');
 const IMAGE_DIR = process.env.IMAGE_DIR || path.join(LINBO_DIR, 'images');
 const MAX_ZIP_ENTRIES = 50000;
-const MAX_ZIP_SIZE = 4 * 1024 * 1024 * 1024; // 4GB
+const DEFAULT_ARCHIVE_MAX_EXTRACTED_GIB = 8;
+const MAX_CONFIGURABLE_ARCHIVE_EXTRACTED_GIB = 8;
+
+function archiveMaxExtractedBytes(value = process.env.PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB) {
+  if (value === undefined || String(value).trim() === '') {
+    return DEFAULT_ARCHIVE_MAX_EXTRACTED_GIB * 1024 * 1024 * 1024;
+  }
+  const raw = String(value).trim();
+  if (!/^[1-9]\d*$/.test(raw)) {
+    throw new Error('PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB must be a positive integer');
+  }
+  const gibibytes = Number(raw);
+  if (!Number.isSafeInteger(gibibytes) || gibibytes > MAX_CONFIGURABLE_ARCHIVE_EXTRACTED_GIB) {
+    throw new Error(
+      `PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB must be between 1 and ` +
+      `${MAX_CONFIGURABLE_ARCHIVE_EXTRACTED_GIB}`
+    );
+  }
+  return gibibytes * 1024 * 1024 * 1024;
+}
+
+const MAX_ARCHIVE_EXTRACTED_BYTES = archiveMaxExtractedBytes();
+// Backward-compatible export name for existing callers.
+const MAX_ZIP_SIZE = MAX_ARCHIVE_EXTRACTED_BYTES;
 const MAX_RELATIVE_PATH_BYTES = 1024;
 const MAX_RELATIVE_PATH_DEPTH = 64;
 const MAX_PATH_SEGMENT_BYTES = 255;
@@ -217,7 +240,11 @@ module.exports = {
   PATCHCLASS_BASE: DRIVERS_BASE, // Backward-compat alias
   IMAGE_DIR,
   MAX_ZIP_ENTRIES,
+  DEFAULT_ARCHIVE_MAX_EXTRACTED_GIB,
+  MAX_CONFIGURABLE_ARCHIVE_EXTRACTED_GIB,
+  MAX_ARCHIVE_EXTRACTED_BYTES,
   MAX_ZIP_SIZE,
+  archiveMaxExtractedBytes,
   sanitizeName,
   sanitizeRelativePath,
   resolveAndValidate,
