@@ -653,8 +653,9 @@ UMask=0022
 Environment=NODE_ENV=production
 EnvironmentFile=/etc/linbo-patchless/env
 
-MemoryMax=512M
-CPUQuota=50%
+MemoryMax=2G
+MemorySwapMax=512M
+CPUQuota=100%
 TasksMax=64
 LimitNOFILE=4096
 

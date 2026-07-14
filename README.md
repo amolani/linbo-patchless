@@ -17,11 +17,13 @@ INF-Treiber mit `pnputil` als `SYSTEM`.
 ## Schnellstart: installieren und nutzen
 
 Voraussetzung ist derzeit ein linuxmuster-7.4-Server auf Ubuntu 26.04 mit
-`linuxmuster-linbo7 >= 4.3.33-0`. Das Debian-Paket wird direkt auf diesem Server
-mit APT installiert:
+`linuxmuster-linbo7 >= 4.3.33-0`. Die fertige `.deb` liegt unter
+[GitHub Releases](https://github.com/amolani/linbo-patchless/releases/latest),
+nicht unter „Packages“ und nicht im Quellcode-ZIP. Sie wird direkt auf dem
+linuxmuster-Server mit APT installiert:
 
 ```bash
-sudo apt install ./linbo-patchless_1.0.5_all.deb
+sudo apt install ./linbo-patchless_1.0.6_all.deb
 systemctl status linbo-patchless --no-pager
 ```
 
@@ -70,7 +72,8 @@ installiert; Profile und Hostkonfiguration bleiben erhalten.
 - Image-Zuweisung und automatische, atomische `.driverpostsync`-Generierung
 - persistenter SYSTEM-Startup-Task mit protokolliertem, wiederholbarem Installer
 - Bereinigung alter Client-Caches, Treiberziele und alter `RunOnce`-Einträge
-- localhost-gebundene REST-API und vollständige Weboberfläche
+- an die erkannte interne Server-IP oder ersatzweise localhost gebundene
+  REST-API und vollständige Weboberfläche
 - gehärteter systemd-Dienst, Readiness-/Liveness-Checks, strukturierte Logs
 - Unit-/API-Tests und GitHub-Actions-CI
 
@@ -164,7 +167,7 @@ ausgeführt, sondern mit APT installiert, damit alle Systemabhängigkeiten
 aufgelöst werden:
 
 ```bash
-sudo apt install ./linbo-patchless_1.0.5_all.deb
+sudo apt install ./linbo-patchless_1.0.6_all.deb
 ```
 
 Das Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten und
@@ -208,8 +211,9 @@ den dauerhaften Mehrbenutzerbetrieb ist ein HTTPS-Reverse-Proxy vorgesehen;
 eine gehärtete Vorlage steht in
 [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md). Da Patchless selbst keine
 Benutzeranmeldung besitzt, muss dieser Proxy Administratoren authentifizieren.
-Die Installation migriert den früheren impliziten Wildcard-Bind `0.0.0.0` auf
-localhost.
+Eine bestehende alte Konfiguration mit implizitem Wildcard-Bind `0.0.0.0` wird
+aus Sicherheitsgründen auf localhost migriert. Bei einer frischen Installation
+wird stattdessen die oben beschriebene konkrete interne Server-IP erkannt.
 
 Die automatisch erkannte Konfiguration entspricht diesen drei Werten in
 `/etc/linbo-patchless/env`:
@@ -294,10 +298,11 @@ Taskstatus muss deshalb beim Testrollout erneut kontrolliert werden.
 
 Beim Archivupload zeigt die Oberfläche den echten Übertragungsfortschritt mit
 Prozent, Datenmenge, Geschwindigkeit und Restzeitschätzung. Sobald alle Bytes
-auf dem Server liegen, wechselt sie in die Phase „prüfen und entpacken“ und
-zeigt deren Laufzeit. Für diesen serverseitigen Teil gibt es bewusst keine
-erfundene Prozentzahl: Integritätstest und Extraktionswerkzeug liefern derzeit
-keinen verlässlichen Teilfortschritt.
+auf dem Server liegen, wechselt sie zuverlässig in die serverseitigen Stufen
+„vorbereiten“, „Inhalt prüfen“, „Speicher prüfen“, „entpacken“, „validieren“,
+„Profil aktivieren“ und „aufräumen“. Für diese Stufen gibt es bewusst keine
+erfundene Prozentzahl; stattdessen werden die reale Stufe und ihre Laufzeit
+angezeigt.
 
 Ein hochgeladenes Archiv darf höchstens 2 GiB groß sein. Der entpackte Inhalt
 ist standardmäßig auf 8 GiB begrenzt; diese Schranke schützt vor Archivbomben
@@ -342,8 +347,10 @@ wird abgelehnt bzw. auf dem Client sicher übersprungen.
 
 ## Wichtige API-Endpunkte
 
-Die API besitzt keine eigene Anmeldung und ist über die Standardbindung nur
-lokal erreichbar. Ein Remote-Proxy muss den Zugriff authentifizieren.
+Die API besitzt keine eigene Anmeldung. Das Debian-Paket bindet sie an die
+eindeutig erkannte interne Server-IP oder ersatzweise nur an localhost. Der
+direkte LAN-Zugriff muss per Firewall/Admin-VLAN begrenzt werden; ein
+Remote-Proxy muss den Zugriff authentifizieren.
 
 | Methode | Pfad | Zweck |
 |---|---|---|
@@ -359,13 +366,15 @@ lokal erreichbar. Ein Remote-Proxy muss den Zugriff authentifizieren.
 | `GET/DELETE` | `/api/v1/drivers/profiles/:name/files` | Dateien auflisten/löschen |
 | `POST` | `/api/v1/drivers/profiles/:name/upload` | einzelne Datei hochladen |
 | `POST` | `/api/v1/drivers/profiles/:name/extract` | ZIP, 7z oder EXE sicher entpacken |
+| `GET` | `/api/v1/drivers/profiles/:name/extraction-status` | aktive serverseitige Entpackstufe abfragen |
 | `PUT/DELETE` | `/api/v1/drivers/profiles/:name/image` | Image zuweisen/entfernen |
 | `GET` | `/api/v1/drivers/available-images` | gültige LINBO-Images auflisten |
 
 Beispiel:
 
 ```bash
-curl http://127.0.0.1:3001/api/v1/drivers/hwinfo/server
+PATCHLESS_HOST="$(sed -n 's/^PATCHLESS_HOST=//p' /etc/linbo-patchless/env)"
+curl "http://${PATCHLESS_HOST}:3001/api/v1/drivers/hwinfo/server"
 ```
 
 ## Konfiguration
@@ -395,7 +404,8 @@ Besonders wichtig:
 ```bash
 systemctl status linbo-patchless
 journalctl -u linbo-patchless -f
-curl -fsS http://127.0.0.1:3001/health
+PATCHLESS_HOST="$(sed -n 's/^PATCHLESS_HOST=//p' /etc/linbo-patchless/env)"
+curl -fsS "http://${PATCHLESS_HOST}:3001/health"
 ```
 
 Die Image-Verzeichnisse behalten ihre linuxmuster-Eigentümer. Der Dienst erhält

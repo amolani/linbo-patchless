@@ -1,3 +1,16 @@
+linbo-patchless (1.0.6) unstable; urgency=medium
+
+  * Move Firefox reliably from 100 percent upload into visible server-side
+    processing stages and expose a read-only extraction-status endpoint.
+  * Verify Inno checksums during the single extraction pass instead of
+    decompressing multi-gigabyte payloads twice.
+  * Give the still bounded extraction service one CPU and 2 GiB memory to
+    avoid the severe throttling and swap pressure observed on large packages.
+  * Add an automated tag workflow that publishes the Debian package and its
+    SHA-256 checksum as durable GitHub Release assets.
+
+ -- amolani <noreply@github.com>  Tue, 14 Jul 2026 22:32:00 +0200
+
 linbo-patchless (1.0.5) unstable; urgency=medium
 
   * Show real browser upload progress and a separate server processing phase

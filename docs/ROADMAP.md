@@ -67,10 +67,11 @@ Implementierungsaufwand.
   Wiederherstellung bzw. Bereinigung unterbrochener Profil-Löschungen
 - idempotentes Golden-Image-Bootstrap für einen verifizierten, ACL-geschützten
   SYSTEM-Startup-Task; `!RunOnce` bleibt ausschließlich Kompatibilitätsfallback
-- localhost als sicherer HTTP-Standard und eine nginx-HTTPS-Vorlage
+- Bindung an die konkrete interne Server-IP mit localhost-Fallback sowie eine
+  nginx-HTTPS-Vorlage
 - reproduzierbares Debian-Paket mit gebündelten Node-Abhängigkeiten und
   automatisch erzeugtem CI-Artefakt
 - vorbereitete Releases, die als vollständiger Verzeichnisbaum aktiviert und
   bei fehlgeschlagener Readiness zurückgerollt werden
 - vollständiger Profil-/Datei-/Image-Workflow in der Weboberfläche
-- systemd-Härtung, localhost-Sicherheitsgrenze, Healthchecks, Tests und CI
+- systemd-Härtung, enge HTTP-Bindung, Healthchecks, Tests und CI

@@ -858,6 +858,9 @@
       if (error.status === 409) return 'Konflikt: ' + error.message;
       if (error.status === 413) return 'Das hochgeladene Archiv überschreitet das Limit von 2 GiB.';
       if (error.status === 429) return 'Zu viele Anfragen. Bitte kurz warten und erneut versuchen.';
+      if (error.code === 'ARCHIVE_TIMEOUT') {
+        return 'Die Archivverarbeitung hat das Zeitlimit von zehn Minuten überschritten: ' + error.message;
+      }
       if (error.status === 502 || error.status === 504) return 'Der LINBO-Client ist per SSH nicht erreichbar: ' + error.message;
       if (error.status === 507) return 'Nicht genügend freier Speicher für sicheres Entpacken: ' + error.message;
       if (error.status >= 500) return 'Serverfehler: ' + error.message;
@@ -922,6 +925,66 @@
         byId('archiveProgressPercent').textContent = rounded + ' %';
         byId('archiveProgressBar').style.width = normalized + '%';
       }
+    }
+
+    function archiveStageStatus(stage, details, profileName) {
+      const stages = {
+        queued: [
+          'Treiberpaket für „' + profileName + '“ wartet auf Verarbeitung',
+          'Der Server reserviert den exklusiven Profilzugriff.',
+        ],
+        staging: [
+          'Archiv wird vorbereitet',
+          'Die hochgeladene Datei wird in einen geschützten Arbeitsbereich übernommen.',
+        ],
+        inspecting: [
+          'Archivinhalt wird geprüft',
+          'Dateipfade, Dateitypen, Anzahl und entpackte Größe werden kontrolliert.',
+        ],
+        testing: [
+          'Archivintegrität wird geprüft',
+          'Der Entpacker kontrolliert die gespeicherten Prüfsummen.',
+        ],
+        checking_space: [
+          'Freier Speicher wird geprüft',
+          'Patchless reserviert Platz für Entpacken, atomische Aktivierung und Rollback.',
+        ],
+        extracting: [
+          'Treiberdateien werden entpackt',
+          'Bei großen Herstellerpaketen kann dieser Schritt mehrere Minuten dauern.',
+        ],
+        verifying: [
+          'Entpackte Dateien werden validiert',
+          'Der Server prüft Pfade, Links, Dateitypen und die tatsächliche Gesamtgröße.',
+        ],
+        installing: [
+          'Treiberprofil wird zusammengesetzt',
+          'Vorhandene Profildaten und das neue Treiberpaket werden sicher zusammengeführt.',
+        ],
+        committing: [
+          'Treiberprofil wird aktiviert',
+          'Die geprüfte Version ersetzt das bisherige Profil atomisch.',
+        ],
+        cleanup: [
+          'Temporäre Dateien werden aufgeräumt',
+          'Der Server entfernt den geschützten Arbeitsbereich und die Rückfallkopie.',
+        ],
+      };
+      const copy = stages[stage] || [
+        'Upload abgeschlossen – Server verarbeitet das Archiv',
+        'Der Verarbeitungsauftrag wird auf dem Server gestartet.',
+      ];
+      const summary = [];
+      const entryCount = Number(details && details.entryCount);
+      const totalUncompressed = Number(details && details.totalUncompressed);
+      if (Number.isSafeInteger(entryCount) && entryCount >= 0) summary.push(entryCount + ' Einträge');
+      if (Number.isFinite(totalUncompressed) && totalUncompressed >= 0) {
+        summary.push(formatBytes(totalUncompressed) + ' entpackt');
+      }
+      return {
+        title: copy[0],
+        detail: copy[1] + (summary.length ? ' · ' + summary.join(' · ') : ''),
+      };
     }
 
     function setTableMessage(tbody, columns, message) {
@@ -1622,6 +1685,10 @@
       const uploadStartedAt = Date.now();
       let processingStartedAt = null;
       let processingTimer = null;
+      let processingPollTimer = null;
+      let processingPollBusy = false;
+      let processingSettled = false;
+      let processingStage = archiveStageStatus('idle', null, name);
       let lastPercent = 0;
 
       button.disabled = true;
@@ -1637,16 +1704,56 @@
       log('Lade Archiv ' + file.name + ' (' + formatBytes(file.size) + ') in Profil ' + name + ' hoch …');
 
       const updateProcessingStatus = () => {
+        if (processingSettled || processingStartedAt === null) return;
         const elapsed = Date.now() - processingStartedAt;
         setArchiveProgress(
-          'Upload für „' + name + '“ abgeschlossen – Server verarbeitet das Archiv',
-          'Integrität, Inhalt und freier Speicher werden geprüft; anschließend wird entpackt. Verarbeitungszeit: ' + formatDuration(elapsed) + '.',
+          processingStage.title,
+          processingStage.detail + ' · Serverzeit: ' + formatDuration(elapsed) + '.',
           null,
         );
       };
 
+      const stopProcessingFeedback = () => {
+        processingSettled = true;
+        if (processingTimer) window.clearInterval(processingTimer);
+        if (processingPollTimer) window.clearInterval(processingPollTimer);
+        processingTimer = null;
+        processingPollTimer = null;
+      };
+
+      const pollProcessingStatus = async () => {
+        if (processingSettled || processingStartedAt === null || processingPollBusy) return;
+        processingPollBusy = true;
+        try {
+          const status = await apiData('/profiles/' + encodeURIComponent(name) + '/extraction-status');
+          if (!processingSettled && status && status.active) {
+            processingStage = archiveStageStatus(status.stage, status.details, name);
+            updateProcessingStatus();
+          }
+        } catch (_) {
+          // The POST response remains authoritative. A transient polling error
+          // must never turn a successful archive import into a UI failure.
+        } finally {
+          processingPollBusy = false;
+        }
+      };
+
+      const markProcessingStarted = () => {
+        if (processingSettled || processingStartedAt !== null) return;
+        processingStartedAt = Date.now();
+        cancelButton.hidden = true;
+        cancelButton.disabled = true;
+        button.textContent = 'Prüfe und entpacke …';
+        log('Upload abgeschlossen: ' + file.name + '. Der Server prüft und entpackt das Archiv …');
+        updateProcessingStatus();
+        processingTimer = window.setInterval(updateProcessingStatus, 1000);
+        void pollProcessingStatus();
+        processingPollTimer = window.setInterval(pollProcessingStatus, 2000);
+      };
+
       const upload = uploadApiData('/profiles/' + encodeURIComponent(name) + '/extract', formData, {
         onProgress: (loaded, total, lengthComputable) => {
+          if (processingStartedAt !== null) return;
           const elapsedSeconds = Math.max((Date.now() - uploadStartedAt) / 1000, 0.001);
           const speed = loaded / elapsedSeconds;
           const effectiveTotal = lengthComputable && total > 0 ? total : file.size;
@@ -1662,22 +1769,15 @@
           }
           setArchiveProgress('Treiberpaket für „' + name + '“ wird hochgeladen', details.join(' · '), percent);
           button.textContent = percent === null ? 'Lade hoch …' : 'Upload ' + Math.round(percent) + ' %';
+          if (effectiveTotal > 0 && loaded >= effectiveTotal) markProcessingStarted();
         },
-        onUploadComplete: () => {
-          if (processingStartedAt !== null) return;
-          processingStartedAt = Date.now();
-          cancelButton.hidden = true;
-          cancelButton.disabled = true;
-          button.textContent = 'Prüfe und entpacke …';
-          log('Upload abgeschlossen: ' + file.name + '. Der Server prüft und entpackt das Archiv …');
-          updateProcessingStatus();
-          processingTimer = window.setInterval(updateProcessingStatus, 1000);
-        },
+        onUploadComplete: markProcessingStarted,
       });
       activeArchiveRequest = upload.request;
 
       try {
         const result = await upload.promise;
+        stopProcessingFeedback();
         const count = result && Number.isFinite(Number(result.entryCount)) ? Number(result.entryCount) : 0;
         const size = result ? formatBytes(result.totalUncompressed) : '–';
         setArchiveProgress('Treiberpaket ist bereit', count + ' Einträge wurden verarbeitet · ' + size + '.', 100, 'success');
@@ -1686,6 +1786,7 @@
         input.value = '';
         await refreshAfterFileChange(name);
       } catch (error) {
+        stopProcessingFeedback();
         if (error instanceof ApiError && error.code === 'UPLOAD_ABORTED') {
           setArchiveProgress('Upload abgebrochen', 'Es wurden keine Treiber aus diesem Upload übernommen.', lastPercent, 'error');
           showNotice('Der Upload wurde abgebrochen.', 'info');
@@ -1697,7 +1798,7 @@
           reportError('Archiv konnte nicht entpackt werden', error);
         }
       } finally {
-        if (processingTimer) window.clearInterval(processingTimer);
+        stopProcessingFeedback();
         activeArchiveRequest = null;
         button.disabled = false;
         button.textContent = originalButtonText;

@@ -413,6 +413,48 @@ describe('File operations', () => {
       extractSpy.mockRestore();
     }
   });
+
+  test('returns a distinct archive timeout instead of an SSH timeout', async () => {
+    const driversService = require('../../src/services/drivers.service');
+    const failure = Object.assign(new Error('Inno Setup extraction timed out'), { statusCode: 504 });
+    const extractSpy = jest.spyOn(driversService, 'extractArchive').mockRejectedValue(failure);
+
+    try {
+      const res = await apiRequest(agent.post('/api/v1/drivers/profiles/AnyProfile/extract'))
+        .attach('file', Buffer.from('archive fixture'), 'drivers.exe');
+      expect(res.status).toBe(504);
+      expect(res.body.error).toEqual({
+        code: 'ARCHIVE_TIMEOUT',
+        message: failure.message,
+      });
+    } finally {
+      extractSpy.mockRestore();
+    }
+  });
+
+  test('returns the current server-side archive processing stage without caching', async () => {
+    const driversService = require('../../src/services/drivers.service');
+    const statusSpy = jest.spyOn(driversService, 'getExtractionStatus').mockReturnValue({
+      active: true,
+      stage: 'extracting',
+      startedAt: '2026-07-14T19:00:00.000Z',
+      updatedAt: '2026-07-14T19:01:00.000Z',
+      details: { entryCount: 1512, totalUncompressed: 4545491195 },
+    });
+
+    try {
+      const res = await apiRequest(agent.get('/api/v1/drivers/profiles/AnyProfile/extraction-status'));
+      expect(res.status).toBe(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body.data).toEqual(expect.objectContaining({
+        active: true,
+        stage: 'extracting',
+        details: { entryCount: 1512, totalUncompressed: 4545491195 },
+      }));
+    } finally {
+      statusSpy.mockRestore();
+    }
+  });
 });
 
 describe('Match.conf operations', () => {

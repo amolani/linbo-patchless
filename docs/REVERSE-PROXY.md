@@ -1,8 +1,10 @@
 # HTTPS-Reverse-Proxy
 
-Der Anwendungsserver lauscht standardmäßig nur auf `127.0.0.1:3001` und
-terminiert selbst kein TLS. Für dauerhaften Remotezugriff sollte ein lokaler
-Reverse-Proxy HTTPS erzwingen. Da die Anwendung keine eigene Anmeldung besitzt,
+Bei einer frischen Paketinstallation lauscht der Anwendungsserver auf der
+eindeutig erkannten internen Server-IP; ist diese Erkennung nicht möglich,
+verwendet er `127.0.0.1:3001`. Er terminiert selbst kein TLS. Für den Betrieb
+hinter einem lokalen Reverse-Proxy wird `PATCHLESS_HOST=127.0.0.1` gesetzt und
+der Proxy erzwingt HTTPS. Da die Anwendung keine eigene Anmeldung besitzt,
 muss der Proxy den Zugriff per linuxmuster-SSO/OIDC/LDAP, mTLS oder mindestens
 HTTP Basic Authentication auf Administratoren begrenzen.
 
@@ -26,8 +28,8 @@ server {
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_request_buffering off;
-        proxy_read_timeout 310s;
-        proxy_send_timeout 310s;
+        proxy_read_timeout 1200s;
+        proxy_send_timeout 1200s;
 
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -62,6 +64,8 @@ nginx den öffentlichen Hostnamen weitergibt, müssen in
 `/etc/linbo-patchless/env` außerdem diese Werte gesetzt werden:
 
 ```ini
+PATCHLESS_HOST=127.0.0.1
+PATCHLESS_ALLOW_PLAINTEXT_REMOTE=false
 PATCHLESS_ALLOWED_HOSTS=linbo-drivers.example.internal
 TRUST_PROXY=1
 ```

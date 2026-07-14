@@ -40,7 +40,7 @@ can order upgrades correctly.
 ## Install or upgrade
 
 ```bash
-sudo apt install ./dist/linbo-patchless_1.0.5_all.deb
+sudo apt install ./dist/linbo-patchless_1.0.6_all.deb
 ```
 
 APT installs the declared runtime dependencies. The package configurator then:
@@ -76,10 +76,12 @@ and binds Patchless to that exact address. It writes the same address to
 address. If no single private address can be determined, it falls back to
 `127.0.0.1:3001`.
 
-A local HTTPS reverse proxy can keep the loopback bind and add its public name
-to `/etc/linbo-patchless/env`, for example:
+A local HTTPS reverse proxy should switch Patchless to the loopback bind and
+add its public name to `/etc/linbo-patchless/env`, for example:
 
 ```ini
+PATCHLESS_HOST=127.0.0.1
+PATCHLESS_ALLOW_PLAINTEXT_REMOTE=false
 PATCHLESS_ALLOWED_HOSTS=linbo-drivers.example.internal
 TRUST_PROXY=1
 ```

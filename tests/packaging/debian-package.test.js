@@ -166,6 +166,9 @@ describe('Debian package', () => {
 
     expect(unit).toContain('User=linbo-patchless');
     expect(unit).toContain('ProtectSystem=strict');
+    expect(unit).toContain('MemoryMax=2G');
+    expect(unit).toContain('MemorySwapMax=512M');
+    expect(unit).toContain('CPUQuota=100%');
     expect(unit).not.toMatch(/api[-_]?key/i);
     expect(postinst).toContain('linbo-patchless-configure');
     expect(postinst).not.toContain('/usr/sbin/linbo-patchless-configure');

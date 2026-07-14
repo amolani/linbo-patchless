@@ -461,6 +461,7 @@ router.post(
  *       400: { description: No file uploaded or invalid archive format }
  *       404: { description: Profile not found }
  *       413: { description: Uploaded or expanded archive exceeds its configured limit }
+ *       504: { description: Archive processing exceeded its time limit }
  *       507: { description: Insufficient storage for safe extraction and rollback }
  */
 router.post(
@@ -503,6 +504,9 @@ router.post(
       if (error.statusCode === 503) {
         return res.status(503).json({ error: { code: 'EXTRACTOR_UNAVAILABLE', message: error.message } });
       }
+      if (error.statusCode === 504) {
+        return res.status(504).json({ error: { code: 'ARCHIVE_TIMEOUT', message: error.message } });
+      }
       if (error.statusCode === 507) {
         return res.status(507).json({ error: { code: 'INSUFFICIENT_STORAGE', message: error.message } });
       }
@@ -512,6 +516,30 @@ router.post(
     }
   }
 );
+
+/**
+ * @openapi
+ * /drivers/profiles/{name}/extraction-status:
+ *   get:
+ *     tags: [Drivers]
+ *     summary: Return the current server-side archive processing stage
+ *     parameters:
+ *       - in: path
+ *         name: name
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200: { description: Active stage or idle state }
+ *       400: { description: Invalid profile name }
+ */
+router.get('/profiles/:name/extraction-status', (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: driversService.getExtractionStatus(req.params.name) });
+  } catch (error) {
+    next(error);
+  }
+});
 
 /**
  * @openapi

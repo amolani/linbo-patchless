@@ -2150,7 +2150,47 @@ async function mergeDriverPayload(sourceDir, destinationDir, context = null) {
 }
 
 const activeExtractionProfiles = new Set();
+const extractionStatuses = new Map();
 const EXTRACTION_LOCK_STALE_MS = ARCHIVE_EXTRACT_TIMEOUT_MS * 3;
+
+function setExtractionStatus(safeName, token, stage, details = {}) {
+  const current = extractionStatuses.get(safeName);
+  if (current && current.token !== token) return;
+  const now = new Date().toISOString();
+  const safeDetails = {};
+  const entryCount = Number(details.entryCount);
+  const totalUncompressed = Number(details.totalUncompressed);
+  if (Number.isSafeInteger(entryCount) && entryCount >= 0) safeDetails.entryCount = entryCount;
+  if (Number.isSafeInteger(totalUncompressed) && totalUncompressed >= 0) {
+    safeDetails.totalUncompressed = totalUncompressed;
+  }
+  extractionStatuses.set(safeName, {
+    token,
+    stage,
+    startedAt: current?.startedAt || now,
+    updatedAt: now,
+    details: safeDetails,
+  });
+}
+
+function clearExtractionStatus(safeName, token) {
+  if (extractionStatuses.get(safeName)?.token === token) {
+    extractionStatuses.delete(safeName);
+  }
+}
+
+function getExtractionStatus(folderName) {
+  const safeName = sanitizeName(folderName);
+  const status = extractionStatuses.get(safeName);
+  if (!status) return { active: false, stage: 'idle' };
+  return {
+    active: true,
+    stage: status.stage,
+    startedAt: status.startedAt,
+    updatedAt: status.updatedAt,
+    details: { ...status.details },
+  };
+}
 
 async function processExists(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -2264,6 +2304,11 @@ async function releaseExtractionLock(lock) {
 async function extractArchive(folderName, archivePath, originalName) {
   const safeName = sanitizeName(folderName);
   const lock = await acquireExtractionLock(safeName);
+  const statusToken = lock.owner.nonce;
+  setExtractionStatus(safeName, statusToken, 'queued');
+  const reportProgress = (stage, details) => {
+    setExtractionStatus(safeName, statusToken, stage, details);
+  };
 
   try {
     return await serializeStateMutation(async () => {
@@ -2271,14 +2316,15 @@ async function extractArchive(folderName, archivePath, originalName) {
       // update that was already queued must complete before extraction begins.
       const profileDir = await resolveAndValidate(safeName);
       await assertProfileExists(safeName);
-      return _doExtract(safeName, profileDir, archivePath, originalName);
+      return _doExtract(safeName, profileDir, archivePath, originalName, reportProgress);
     });
   } finally {
+    clearExtractionStatus(safeName, statusToken);
     await releaseExtractionLock(lock);
   }
 }
 
-async function _doExtract(safeName, profileDir, archivePath, originalName) {
+async function _doExtract(safeName, profileDir, archivePath, originalName, reportProgress = () => {}) {
   const { execFile } = require('child_process');
 
   function execFileAsync(cmd, args, opts = {}) {
@@ -2313,10 +2359,12 @@ async function _doExtract(safeName, profileDir, archivePath, originalName) {
       0o600
     );
     await fs.mkdir(payloadDir, { mode: 0o700 });
+    reportProgress('staging');
     await stageArchiveInput(archivePath, stagedArchivePath);
 
     let extractedWithInno = false;
     if (ext === '.exe') {
+      reportProgress('inspecting');
       let innoListOutput = null;
       try {
         const result = await execFileAsync(
@@ -2336,28 +2384,30 @@ async function _doExtract(safeName, profileDir, archivePath, originalName) {
 
       if (innoListOutput !== null) {
         ({ entryCount, totalUncompressed } = parseInnoListing(innoListOutput));
-        try {
-          await execFileAsync(
-            'innoextract',
-            ['--test', '--silent', '--no-extract-unknown', '--', stagedArchivePath],
-            archiveToolOptions(workspaceDir, ARCHIVE_EXTRACT_TIMEOUT_MS)
-          );
-        } catch (error) {
-          throw wrapArchiveError('Inno Setup integrity validation failed', error);
-        }
+        reportProgress('checking_space', { entryCount, totalUncompressed });
         await ensureExtractionCapacity(workspaceDir, profileDir, entryCount, totalUncompressed);
+        reportProgress('extracting', { entryCount, totalUncompressed });
         try {
           await execFileAsync(
             'innoextract',
             [
-              '--extract', '--silent', '--no-extract-unknown',
+              '--extract', '--test', '--silent', '--no-extract-unknown',
               '--collisions=error', '--timestamps', 'none', '--output-dir', payloadDir,
               '--', stagedArchivePath,
             ],
             archiveToolOptions(workspaceDir, ARCHIVE_EXTRACT_TIMEOUT_MS)
           );
         } catch (error) {
-          throw wrapArchiveError('Inno Setup extraction failed', error, error.code === 'ENOENT' ? 503 : 500);
+          let statusCode = 400;
+          if (error.code === 'ENOENT') statusCode = 503;
+          else if (error.code === 'ENOSPC') statusCode = 507;
+          else if (error.killed || error.signal || error.code === 'ETIMEDOUT') statusCode = 504;
+          else if (!Number.isInteger(error.code)) statusCode = 500;
+          throw wrapArchiveError(
+            'Inno Setup extraction/integrity validation failed',
+            error,
+            statusCode
+          );
         }
         await flattenSingleTopLevelDirectory(payloadDir);
         extractedWithInno = true;
@@ -2365,6 +2415,7 @@ async function _doExtract(safeName, profileDir, archivePath, originalName) {
     }
 
     if (use7z && !extractedWithInno) {
+      reportProgress('inspecting');
       // Ubuntu 26.04 ships 7zip as `7zz`; Alpine/p7zip commonly provides `7z`.
       // An explicit path/name can be supplied for custom installations.
       const sevenZipCandidates = process.env.SEVEN_ZIP_BIN
@@ -2420,6 +2471,7 @@ async function _doExtract(safeName, profileDir, archivePath, originalName) {
       }
 
       ({ entryCount, totalUncompressed } = parse7zTechnicalListing(listOutput));
+      reportProgress('testing', { entryCount, totalUncompressed });
       try {
         const testArgs = ['t', '-bd', '-y'];
         if (ext === '.7z') testArgs.push('-t7z');
@@ -2432,8 +2484,10 @@ async function _doExtract(safeName, profileDir, archivePath, originalName) {
       } catch (error) {
         throw wrapArchiveError('Archive integrity validation failed', error);
       }
+      reportProgress('checking_space', { entryCount, totalUncompressed });
       await ensureExtractionCapacity(workspaceDir, profileDir, entryCount, totalUncompressed);
 
+      reportProgress('extracting', { entryCount, totalUncompressed });
       try {
         const extractArgs = ['x', '-bd', '-y', '-aoa', '-snld0', '-sns-', `-o${payloadDir}`];
         if (ext === '.7z') extractArgs.push('-t7z');
@@ -2462,17 +2516,22 @@ async function _doExtract(safeName, profileDir, archivePath, originalName) {
         }
       }
     } else if (ext === '.zip') {
+      reportProgress('inspecting');
       ({ entryCount, totalUncompressed } = await inspectZipArchive(stagedArchivePath));
+      reportProgress('checking_space', { entryCount, totalUncompressed });
       await ensureExtractionCapacity(workspaceDir, profileDir, entryCount, totalUncompressed);
+      reportProgress('extracting', { entryCount, totalUncompressed });
       await extractZipArchive(stagedArchivePath, payloadDir);
     }
 
     // The post-extraction walk is authoritative even if a tool's listing format
     // changes or an archive reports misleading sizes.
+    reportProgress('verifying', { entryCount, totalUncompressed });
     ({ entryCount, totalUncompressed } = await validateExtractedPayload(payloadDir));
 
     // Build a complete replacement beside the active profile. Metadata is copied
     // from the current profile and cannot be supplied by the archive.
+    reportProgress('installing', { entryCount, totalUncompressed });
     await fs.cp(profileDir, candidateDir, {
       recursive: true,
       force: true,
@@ -2483,6 +2542,7 @@ async function _doExtract(safeName, profileDir, archivePath, originalName) {
 
     // Directory renames on the same filesystem minimize the commit window. If
     // installing the candidate fails, restore the original before returning.
+    reportProgress('committing', { entryCount, totalUncompressed });
     await fs.rename(profileDir, backupDir);
     try {
       await fs.rename(candidateDir, profileDir);
@@ -2500,6 +2560,7 @@ async function _doExtract(safeName, profileDir, archivePath, originalName) {
     ws.broadcast('drivers.archive_extracted', { folder: safeName, entryCount, totalUncompressed });
     return { entryCount, totalUncompressed };
   } finally {
+    reportProgress('cleanup', { entryCount, totalUncompressed });
     if (!preserveWorkspace) {
       await fs.rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
     }
@@ -2688,6 +2749,7 @@ module.exports = {
   deleteFile,
   deleteProfile,
   extractArchive,
+  getExtractionStatus,
   readImageConf,
   listAvailableImages,
   setProfileImage,

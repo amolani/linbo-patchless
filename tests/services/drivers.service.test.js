@@ -1340,16 +1340,16 @@ describe('extractArchive', () => {
 
   test('preflights and extracts Inno payload before attempting the 7-Zip fallback', async () => {
     const childProcess = require('child_process');
+    let driversService;
+    const observedStages = [];
     const execSpy = jest.spyOn(childProcess, 'execFile').mockImplementation((command, args, options, callback) => {
       if (command === 'innoextract' && args.includes('--list')) {
+        observedStages.push(driversService.getExtractionStatus('InnoProfile').stage);
         callback(null, '11 app/inno-driver.inf\n', '');
         return;
       }
-      if (command === 'innoextract' && args.includes('--test') && !args.includes('--extract')) {
-        callback(null, '', '');
-        return;
-      }
       if (command === 'innoextract' && args.includes('--extract')) {
+        observedStages.push(driversService.getExtractionStatus('InnoProfile').stage);
         const outputDir = args[args.indexOf('--output-dir') + 1];
         fs.mkdirSync(path.join(outputDir, 'app'), { recursive: true });
         fs.writeFileSync(path.join(outputDir, 'app', 'inno-driver.inf'), 'inno driver');
@@ -1360,7 +1360,8 @@ describe('extractArchive', () => {
     });
 
     try {
-      const { extractArchive } = getModule();
+      driversService = getModule();
+      const { extractArchive } = driversService;
       const profileDir = path.join(env.driversBase, 'InnoProfile');
       fs.mkdirSync(profileDir, { recursive: true });
       fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Original\n');
@@ -1379,10 +1380,82 @@ describe('extractArchive', () => {
       const extractionArgs = execSpy.mock.calls.find(([command, args]) => (
         command === 'innoextract' && args.includes('--extract')
       ))[1];
-      expect(extractionArgs).not.toContain('--test');
+      expect(extractionArgs).toEqual(expect.arrayContaining(['--extract', '--test']));
+      expect(execSpy.mock.calls.filter(([command, args]) => (
+        command === 'innoextract' && args.includes('--test') && !args.includes('--extract')
+      ))).toHaveLength(0);
       expect(execSpy).not.toHaveBeenCalledWith('7zz', expect.any(Array), expect.any(Object), expect.any(Function));
+      expect(observedStages).toEqual(['inspecting', 'extracting']);
+      expect(driversService.getExtractionStatus('InnoProfile')).toEqual({ active: false, stage: 'idle' });
       expect(fs.readFileSync(path.join(profileDir, 'existing.inf'), 'utf8')).toBe('existing driver');
       expect(fs.readFileSync(path.join(profileDir, 'inno-driver.inf'), 'utf8')).toBe('inno driver');
+    } finally {
+      execSpy.mockRestore();
+    }
+  });
+
+  test('keeps the active profile unchanged when combined Inno extraction and checksum validation fails', async () => {
+    const childProcess = require('child_process');
+    const execSpy = jest.spyOn(childProcess, 'execFile').mockImplementation((command, args, options, callback) => {
+      if (command === 'innoextract' && args.includes('--list')) {
+        callback(null, '11 driver.inf\n', '');
+        return;
+      }
+      if (command === 'innoextract' && args.includes('--extract')) {
+        callback(Object.assign(new Error('checksum mismatch'), { code: 2 }), '', 'checksum mismatch');
+        return;
+      }
+      callback(Object.assign(new Error(`unexpected command: ${command}`), { code: 'ENOENT' }), '', '');
+    });
+
+    try {
+      const { extractArchive, getExtractionStatus } = getModule();
+      const profileDir = path.join(env.driversBase, 'InnoChecksumProfile');
+      fs.mkdirSync(profileDir, { recursive: true });
+      fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Original\n');
+      fs.writeFileSync(path.join(profileDir, 'existing.inf'), 'existing driver');
+      const setupPath = path.join(env.tmpRoot, 'broken-setup.exe');
+      fs.writeFileSync(setupPath, 'fixture');
+
+      await expect(extractArchive('InnoChecksumProfile', setupPath, 'broken-setup.exe'))
+        .rejects.toMatchObject({ statusCode: 400, message: expect.stringMatching(/checksum mismatch/) });
+      expect(fs.readFileSync(path.join(profileDir, 'existing.inf'), 'utf8')).toBe('existing driver');
+      expect(fs.existsSync(path.join(profileDir, 'driver.inf'))).toBe(false);
+      expect(getExtractionStatus('InnoChecksumProfile')).toEqual({ active: false, stage: 'idle' });
+    } finally {
+      execSpy.mockRestore();
+    }
+  });
+
+  test('reports a combined Inno extraction timeout as a server timeout', async () => {
+    const childProcess = require('child_process');
+    const execSpy = jest.spyOn(childProcess, 'execFile').mockImplementation((command, args, options, callback) => {
+      if (command === 'innoextract' && args.includes('--list')) {
+        callback(null, '11 driver.inf\n', '');
+        return;
+      }
+      if (command === 'innoextract' && args.includes('--extract')) {
+        callback(Object.assign(new Error('process timed out'), {
+          code: null,
+          killed: true,
+          signal: 'SIGTERM',
+        }), '', '');
+        return;
+      }
+      callback(Object.assign(new Error(`unexpected command: ${command}`), { code: 'ENOENT' }), '', '');
+    });
+
+    try {
+      const { extractArchive } = getModule();
+      const profileDir = path.join(env.driversBase, 'InnoTimeoutProfile');
+      fs.mkdirSync(profileDir, { recursive: true });
+      fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Original\n');
+      const setupPath = path.join(env.tmpRoot, 'slow-setup.exe');
+      fs.writeFileSync(setupPath, 'fixture');
+
+      await expect(extractArchive('InnoTimeoutProfile', setupPath, 'slow-setup.exe'))
+        .rejects.toMatchObject({ statusCode: 504, message: expect.stringMatching(/timed out/) });
+      expect(fs.readFileSync(path.join(profileDir, 'match.conf'), 'utf8')).toContain('Original');
     } finally {
       execSpy.mockRestore();
     }
