@@ -5,232 +5,657 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LINBO Patchless — Treiber Manager</title>
   <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f6fb;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --border: #dbe3ef;
+      --border-strong: #c6d1e0;
+      --text: #172033;
+      --muted: #64748b;
+      --navy: #101c35;
+      --navy-soft: #1c2c4d;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: #eaf1ff;
+      --success: #15803d;
+      --success-soft: #eaf8ef;
+      --warning: #a16207;
+      --warning-soft: #fff7df;
+      --danger: #c52233;
+      --danger-hover: #a71929;
+      --danger-soft: #fff0f1;
+      --radius-sm: 8px;
+      --radius: 14px;
+      --radius-lg: 20px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+      --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
     [hidden] { display: none !important; }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #1a1a2e; color: #e0e0e0; min-height: 100vh; }
-    .header { background: #16213e; padding: 1rem 2rem; border-bottom: 2px solid #0f3460; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
-    .header h1 { font-size: 1.4rem; color: #e94560; }
-    .header .subtitle { color: #888; font-size: 0.9rem; }
-    .container { max-width: 1200px; margin: 0 auto; padding: 2rem; }
-    .card { background: #16213e; border-radius: 8px; padding: 1.5rem; margin-bottom: 1rem; border: 1px solid #0f3460; }
-    .card h2, .panel h3 { color: #e94560; font-size: 1.1rem; }
-    .card-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
-    .card-header h2 { margin: 0; }
-    .btn { padding: 0.5rem 1rem; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9rem; transition: background 0.2s, opacity 0.2s; }
-    .btn:disabled { cursor: wait; opacity: 0.55; }
-    .btn-primary { background: #e94560; color: white; }
-    .btn-primary:hover:not(:disabled) { background: #c73652; }
-    .btn-secondary { background: #0f3460; color: #e0e0e0; }
-    .btn-secondary:hover:not(:disabled) { background: #1a4a8a; }
-    .btn-danger { background: #d32f2f; color: white; }
-    .btn-danger:hover:not(:disabled) { background: #b71c1c; }
-    .btn-sm { padding: 0.3rem 0.6rem; font-size: 0.8rem; }
-    .input { padding: 0.55rem; border: 1px solid #0f3460; border-radius: 4px; background: #1a1a2e; color: #e0e0e0; font-size: 0.9rem; }
-    .input:focus { outline: none; border-color: #e94560; box-shadow: 0 0 0 2px rgba(233,69,96,0.15); }
-    .input:disabled { opacity: 0.65; }
-    textarea.input { width: 100%; min-height: 190px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; line-height: 1.45; }
-    select.input { min-width: 260px; max-width: 100%; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { text-align: left; padding: 0.75rem; border-bottom: 1px solid #0f3460; vertical-align: middle; }
-    th { color: #e94560; font-weight: 600; }
-    tbody tr.selected { background: rgba(15,52,96,0.5); }
-    .table-wrap { width: 100%; overflow-x: auto; }
-    .badge { display: inline-block; padding: 0.2rem 0.5rem; border-radius: 3px; font-size: 0.8rem; white-space: nowrap; }
-    .badge-green { background: #1b5e20; color: #a5d6a7; }
-    .badge-blue { background: #0d47a1; color: #90caf9; }
-    .badge-gray { background: #333; color: #bbb; }
-    .status { display: flex; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
-    .status-item { background: #0f3460; padding: 0.5rem 1rem; border-radius: 4px; min-width: 130px; }
-    .status-item .label { font-size: 0.75rem; color: #aaa; }
-    .status-item .value { font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
-    .actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-    .actions-top { margin-top: 0.8rem; }
-    .actions-end { justify-content: flex-end; margin-top: 1rem; }
-    .empty { color: #888; padding: 2rem; text-align: center; }
-    .notice { margin-bottom: 1rem; padding: 0.8rem 1rem; border-radius: 5px; border: 1px solid transparent; white-space: pre-wrap; }
-    .notice-info { background: #0d3a5f; border-color: #1e6091; color: #bfdbfe; }
-    .notice-success { background: #173f24; border-color: #2e7d32; color: #c8e6c9; }
-    .notice-error { background: #4a181d; border-color: #b71c1c; color: #ffcdd2; }
-    .setup-note { line-height: 1.55; }
-    .setup-note a { color: #bfdbfe; font-weight: 600; }
-    .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; }
-    .panel { background: #111c35; border: 1px solid #0f3460; border-radius: 6px; padding: 1rem; }
+    html { scroll-behavior: smooth; }
+    body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    body.modal-open { overflow: hidden; }
+    button, input, select, textarea { font: inherit; }
+    button, summary, select, input[type="file"] { -webkit-tap-highlight-color: transparent; }
+    a { color: var(--primary); }
+    a:hover { color: var(--primary-hover); }
+
+    .header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      min-height: 72px;
+      padding: 0.85rem max(1.25rem, calc((100vw - 1280px) / 2));
+      background: rgba(16, 28, 53, 0.97);
+      color: #fff;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(12px);
+    }
+    .brand { display: flex; align-items: center; gap: 0.8rem; min-width: 0; }
+    .brand-mark {
+      display: grid;
+      width: 42px;
+      height: 42px;
+      flex: 0 0 42px;
+      place-items: center;
+      border-radius: 12px;
+      background: linear-gradient(145deg, #3b82f6, #14b8a6);
+      color: #fff;
+      font-weight: 800;
+      letter-spacing: -0.06em;
+      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.28);
+    }
+    .brand-copy { min-width: 0; }
+    .header h1 { font-size: 1.1rem; line-height: 1.2; letter-spacing: -0.015em; }
+    .header .subtitle { margin-top: 0.12rem; color: #aab8d0; font-size: 0.78rem; }
+    .service-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      padding: 0.45rem 0.7rem;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      color: #dce5f5;
+      font-size: 0.82rem;
+      white-space: nowrap;
+    }
+    .service-dot { width: 9px; height: 9px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.13); }
+    .service-dot.ready { background: #4ade80; box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.13); }
+    .service-dot.error { background: #fb7185; box-shadow: 0 0 0 4px rgba(251, 113, 133, 0.13); }
+    .service-version { color: #93a4bf; }
+
+    .container { width: min(100%, 1280px); margin: 0 auto; padding: 2.25rem 1.5rem 3rem; }
+    .view-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.5rem; margin-bottom: 1.5rem; }
+    .eyebrow { margin-bottom: 0.35rem; color: var(--primary); font-size: 0.75rem; font-weight: 750; letter-spacing: 0.09em; text-transform: uppercase; }
+    .view-heading h2 { font-size: clamp(1.65rem, 3vw, 2.2rem); line-height: 1.15; letter-spacing: -0.035em; }
+    .view-heading p { max-width: 680px; margin-top: 0.55rem; color: var(--muted); }
+    .card, .panel {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow-sm);
+    }
+    .card { padding: 1.35rem; margin-bottom: 1rem; }
+    .panel { padding: 1.25rem; }
+    .panel h3 { font-size: 1rem; letter-spacing: -0.01em; }
     .panel-spaced { margin-bottom: 1rem; }
-    .panel h3 { margin-bottom: 0.9rem; }
-    .summary { color: #aaa; font-size: 0.9rem; line-height: 1.6; margin-bottom: 1rem; overflow-wrap: anywhere; }
-    .summary strong { color: #e0e0e0; }
+    .card-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .card-header h2 { margin: 0; font-size: 1.08rem; }
+
+    .btn {
+      display: inline-flex;
+      min-height: 42px;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      padding: 0.58rem 0.95rem;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      font-size: 0.88rem;
+      font-weight: 700;
+      line-height: 1.2;
+      text-decoration: none;
+      transition: border-color 0.18s, background 0.18s, color 0.18s, transform 0.18s, opacity 0.18s;
+    }
+    .btn:hover:not(:disabled) { transform: translateY(-1px); }
+    .btn:disabled { cursor: wait; opacity: 0.52; }
+    .btn-primary { background: var(--primary); color: #fff; box-shadow: 0 5px 14px rgba(37, 99, 235, 0.18); }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-secondary { border-color: var(--border-strong); background: var(--surface); color: #334155; }
+    .btn-secondary:hover:not(:disabled) { border-color: #9fb0c8; background: var(--surface-soft); }
+    .btn-quiet { border-color: transparent; background: transparent; color: var(--muted); }
+    .btn-quiet:hover:not(:disabled) { background: #edf2f8; color: var(--text); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
+    .btn-danger-outline { border-color: #f1b7bd; background: var(--surface); color: var(--danger); }
+    .btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); }
+    .btn-sm { min-height: 36px; padding: 0.42rem 0.7rem; font-size: 0.8rem; }
+    .btn:focus-visible, .input:focus-visible, summary:focus-visible, .profile-card:focus-visible {
+      outline: 3px solid rgba(37, 99, 235, 0.28);
+      outline-offset: 2px;
+    }
+
+    .input {
+      width: 100%;
+      min-height: 44px;
+      padding: 0.62rem 0.75rem;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: #fff;
+      color: var(--text);
+      font-size: 0.9rem;
+      transition: border-color 0.18s, box-shadow 0.18s;
+    }
+    .input:hover:not(:disabled) { border-color: #9fb0c8; }
+    .input:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+    .input:disabled { background: #f1f5f9; color: #94a3b8; opacity: 1; }
+    input[type="file"].input { height: auto; padding: 0.7rem; }
+    input[type="file"]::file-selector-button {
+      margin-right: 0.8rem;
+      padding: 0.5rem 0.7rem;
+      border: 0;
+      border-radius: 6px;
+      background: var(--primary-soft);
+      color: var(--primary-hover);
+      cursor: pointer;
+      font-weight: 700;
+    }
+    textarea.input { min-height: 200px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; line-height: 1.5; }
+    select.input { max-width: 100%; }
+
+    .actions { display: flex; gap: 0.55rem; align-items: center; flex-wrap: wrap; }
+    .actions-top { margin-top: 0.85rem; }
+    .actions-end { justify-content: flex-end; margin-top: 1rem; }
+    .notice { position: sticky; top: 84px; z-index: 35; margin-bottom: 1rem; padding: 0.8rem 1rem; border: 1px solid transparent; border-radius: 10px; white-space: pre-wrap; box-shadow: var(--shadow-sm); }
+    .notice-info { border-color: #bfdbfe; background: #eff6ff; color: #1e40af; }
+    .notice-success { border-color: #bbf7d0; background: #f0fdf4; color: #166534; }
+    .notice-error { border-color: #fecdd3; background: #fff1f2; color: #9f1239; }
+    .muted { color: var(--muted); }
+    .help { margin-top: 0.4rem; color: var(--muted); font-size: 0.8rem; line-height: 1.45; }
+    .help-error { color: var(--danger); }
     .form-group { margin-bottom: 1rem; }
-    .form-group label { display: block; margin-bottom: 0.35rem; color: #bbb; font-size: 0.85rem; }
-    .form-group .input { width: 100%; }
-    .help { color: #888; font-size: 0.8rem; margin-top: 0.35rem; line-height: 1.4; }
-    .help-error { color: #ef9a9a; }
-    .split-actions { display: flex; align-items: flex-end; gap: 0.5rem; flex-wrap: wrap; }
-    .split-actions .grow { flex: 1 1 260px; }
-    .file-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.84rem; overflow-wrap: anywhere; }
-    .muted { color: #888; }
-    .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 100; align-items: center; justify-content: center; padding: 1rem; }
+    .form-group label { display: block; margin-bottom: 0.42rem; color: #334155; font-size: 0.84rem; font-weight: 700; }
+    .separator { height: 1px; margin: 1rem 0; border: 0; background: var(--border); }
+
+    .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.8rem; margin-bottom: 1.25rem; }
+    .metric {
+      min-height: 104px;
+      padding: 1rem 1.1rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow-sm);
+    }
+    .metric-label { color: var(--muted); font-size: 0.78rem; font-weight: 650; }
+    .metric-value { display: block; margin-top: 0.35rem; font-size: 1.75rem; font-weight: 800; line-height: 1; letter-spacing: -0.04em; }
+    .metric-note { display: block; margin-top: 0.35rem; color: var(--muted); font-size: 0.72rem; }
+
+    .setup-guide {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+      padding: 1rem 1.1rem;
+      border: 1px solid #bfdbfe;
+      border-radius: var(--radius);
+      background: linear-gradient(135deg, #eff6ff, #f7fbff);
+    }
+    .setup-icon { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 11px; background: #dbeafe; color: #1d4ed8; font-size: 1.05rem; font-weight: 800; }
+    .setup-guide h3 { font-size: 0.94rem; }
+    .setup-guide p { margin-top: 0.2rem; color: #49627f; font-size: 0.8rem; }
+
+    .section-toolbar { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin: 1.5rem 0 0.85rem; }
+    .section-toolbar h3 { font-size: 1.05rem; }
+    .section-toolbar p { margin-top: 0.18rem; color: var(--muted); font-size: 0.8rem; }
+    .profiles-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
+    .profile-card {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      gap: 1rem;
+      padding: 1.15rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
+    }
+    .profile-card:hover { border-color: #afc4e4; box-shadow: var(--shadow); transform: translateY(-2px); }
+    .profile-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+    .profile-card h4 { min-width: 0; font-size: 1.02rem; overflow-wrap: anywhere; }
+    .profile-hardware { margin-top: 0.25rem; color: var(--muted); font-size: 0.82rem; overflow-wrap: anywhere; }
+    .profile-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+    .profile-meta-item { padding: 0.65rem 0.7rem; border-radius: 9px; background: var(--surface-soft); }
+    .profile-meta-label { display: block; color: var(--muted); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+    .profile-meta-value { display: block; margin-top: 0.2rem; font-size: 0.82rem; font-weight: 700; overflow-wrap: anywhere; }
+    .profile-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: auto; }
+    .profile-hint { color: var(--muted); font-size: 0.75rem; }
+
+    .badge { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.28rem 0.55rem; border-radius: 999px; font-size: 0.72rem; font-weight: 750; line-height: 1.25; white-space: nowrap; }
+    .badge::before { width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ""; }
+    .badge-green { background: var(--success-soft); color: var(--success); }
+    .badge-blue { background: var(--primary-soft); color: var(--primary-hover); }
+    .badge-gray { background: #edf2f7; color: #64748b; }
+    .badge-warning { background: var(--warning-soft); color: var(--warning); }
+    .empty { grid-column: 1 / -1; padding: 2.5rem 1rem; border: 1px dashed var(--border-strong); border-radius: var(--radius); color: var(--muted); text-align: center; }
+
+    .technical-details, .advanced-details {
+      margin-top: 1rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+    }
+    .technical-details > summary, .advanced-details > summary {
+      display: flex;
+      min-height: 46px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.72rem 0.9rem;
+      cursor: pointer;
+      color: #334155;
+      font-size: 0.84rem;
+      font-weight: 750;
+      list-style: none;
+    }
+    .technical-details > summary::-webkit-details-marker, .advanced-details > summary::-webkit-details-marker { display: none; }
+    .technical-details > summary::after, .advanced-details > summary::after { color: var(--muted); content: "+"; font-size: 1.15rem; font-weight: 400; }
+    .technical-details[open] > summary::after, .advanced-details[open] > summary::after { content: "−"; }
+    .details-content { padding: 0 0.9rem 0.9rem; border-top: 1px solid var(--border); }
+    .status { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.65rem; padding-top: 0.85rem; }
+    .status-item { min-width: 0; padding: 0.7rem; border-radius: 9px; background: var(--surface-soft); }
+    .status-item .label { color: var(--muted); font-size: 0.67rem; font-weight: 700; text-transform: uppercase; }
+    .status-item .value { margin-top: 0.2rem; font-size: 0.82rem; font-weight: 700; overflow-wrap: anywhere; }
+
+    .back-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.2rem; }
+    .detail-title-row { display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; }
+    .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem; margin-top: 1rem; }
+    .workflow .summary { grid-template-columns: 1fr; margin-top: 0; }
+    .summary-item { min-width: 0; padding: 0.72rem; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-soft); }
+    .summary-item-label { display: block; color: var(--muted); font-size: 0.67rem; font-weight: 700; letter-spacing: 0.035em; text-transform: uppercase; }
+    .summary-item-value { display: block; margin-top: 0.22rem; font-size: 0.83rem; font-weight: 750; overflow-wrap: anywhere; }
+
+    .workflow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.9rem; margin: 1rem 0; counter-reset: workflow; }
+    .workflow-step { position: relative; display: flex; min-width: 0; flex-direction: column; }
+    .step-heading { display: flex; align-items: flex-start; gap: 0.7rem; margin-bottom: 0.9rem; }
+    .step-number { display: grid; width: 30px; height: 30px; flex: 0 0 30px; place-items: center; border-radius: 9px; background: var(--primary-soft); color: var(--primary-hover); font-size: 0.8rem; font-weight: 800; }
+    .step-heading h3 { padding-top: 0.05rem; }
+    .step-heading p { margin-top: 0.15rem; color: var(--muted); font-size: 0.75rem; }
+    .step-content { display: flex; height: 100%; flex-direction: column; }
+    .step-content .actions:last-child { margin-top: auto; padding-top: 0.4rem; }
+    .upload-box { margin-bottom: 0.9rem; padding: 0.9rem; border: 1px dashed #a9bddb; border-radius: 10px; background: #f8fbff; }
+    .upload-box label { display: block; margin-bottom: 0.6rem; font-size: 0.82rem; font-weight: 750; }
+    .upload-box .input { background: #fff; }
+
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 0.75rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+    th { color: #475569; font-size: 0.72rem; font-weight: 750; letter-spacing: 0.045em; text-transform: uppercase; }
+    tbody tr:last-child td { border-bottom: 0; }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    .file-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.8rem; overflow-wrap: anywhere; }
+
+    .danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; padding: 1rem 1.1rem; border: 1px solid #fecdd3; border-radius: var(--radius); background: var(--danger-soft); }
+    .danger-zone h3 { color: #9f1239; font-size: 0.9rem; }
+    .danger-zone p { margin-top: 0.2rem; color: #9f4450; font-size: 0.76rem; }
+
+    .modal-overlay { display: none; position: fixed; inset: 0; z-index: 100; align-items: center; justify-content: center; padding: 1rem; background: rgba(15, 23, 42, 0.66); backdrop-filter: blur(5px); }
     .modal-overlay.active { display: flex; }
-    .modal { background: #16213e; border-radius: 8px; padding: 2rem; width: min(100%, 600px); border: 1px solid #0f3460; box-shadow: 0 20px 60px rgba(0,0,0,0.4); }
-    .modal h3 { color: #e94560; margin-bottom: 1rem; }
-    .separator { border: 0; border-top: 1px solid #0f3460; margin: 1rem 0; }
-    #log { background: #0a0a1a; padding: 1rem; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85rem; max-height: 220px; min-height: 70px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-    @media (max-width: 800px) {
-      .container { padding: 1rem; }
-      .header { padding: 1rem; }
-      .detail-grid { grid-template-columns: 1fr; }
-      .card { padding: 1rem; }
-      th, td { padding: 0.55rem; }
+    .modal { width: min(100%, 700px); max-height: min(90vh, 820px); overflow-y: auto; border: 1px solid rgba(255, 255, 255, 0.4); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 30px 80px rgba(15, 23, 42, 0.28); }
+    .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.35rem 1.4rem 1rem; border-bottom: 1px solid var(--border); }
+    .modal-head h3 { font-size: 1.25rem; letter-spacing: -0.02em; }
+    .modal-head p { margin-top: 0.3rem; color: var(--muted); font-size: 0.82rem; }
+    .modal-body { padding: 1.2rem 1.4rem 1.4rem; }
+    .method-card { padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-soft); }
+    .method-card + .method-card { margin-top: 0.8rem; }
+    .method-label { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.75rem; }
+    .method-label h4 { font-size: 0.94rem; }
+    .method-label .badge { margin-left: auto; }
+    .modal-close { display: grid; width: 38px; height: 38px; flex: 0 0 38px; place-items: center; border: 0; border-radius: 9px; background: #eef2f7; color: #475569; cursor: pointer; font-size: 1.2rem; }
+    .modal-close:hover { background: #e2e8f0; }
+
+    #log { min-height: 72px; max-height: 220px; overflow-y: auto; padding: 0.9rem; border-radius: 9px; background: #111827; color: #d1e0f4; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.78rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+    @media (max-width: 980px) {
+      .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .workflow { grid-template-columns: 1fr; }
+      .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 720px) {
+      .header { position: static; padding: 0.8rem 1rem; }
+      .notice { top: 0.5rem; }
+      .service-version { display: none; }
+      .container { padding: 1.35rem 1rem 2rem; }
+      .view-heading { align-items: stretch; flex-direction: column; }
+      .view-heading .actions .btn { flex: 1 1 auto; }
+      .profiles-grid { grid-template-columns: 1fr; }
+      .setup-guide { grid-template-columns: auto 1fr; }
+      .setup-guide .btn { grid-column: 1 / -1; }
+      .section-toolbar { align-items: flex-start; flex-direction: column; }
+      .back-row { align-items: stretch; flex-direction: column; }
+      .back-row > .actions { width: 100%; }
+      .back-row > .actions .btn { flex: 1 1 auto; }
+      .status { grid-template-columns: 1fr; }
+      .danger-zone { align-items: stretch; flex-direction: column; }
+      .files-table thead { display: none; }
+      .files-table, .files-table tbody, .files-table tr, .files-table td { display: block; width: 100%; }
+      .files-table tr { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem 0.8rem; padding: 0.8rem 0; border-bottom: 1px solid var(--border); }
+      .files-table tr:last-child { border-bottom: 0; }
+      .files-table td { padding: 0; border: 0; }
+      .files-table td:first-child { grid-column: 1 / -1; }
+      .files-table td:nth-child(2), .files-table td:nth-child(3) { color: var(--muted); font-size: 0.78rem; }
+      .files-table td:last-child { grid-column: 2; grid-row: 2 / 4; align-self: center; }
+      .files-table .empty { display: block; grid-column: 1 / -1; border: 0; }
+    }
+    @media (max-width: 480px) {
+      body { font-size: 14px; }
+      .brand-mark { display: none; }
+      .service-pill { padding: 0.4rem 0.55rem; }
+      .metric-grid { grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+      .metric { min-height: 88px; padding: 0.8rem; }
+      .metric-value { font-size: 1.45rem; }
+      .profile-meta, .summary { grid-template-columns: 1fr; }
+      .profile-card-footer { align-items: stretch; flex-direction: column; }
+      .profile-card-footer .btn { width: 100%; }
+      .card, .panel { padding: 1rem; }
+      .modal-overlay { padding: 0; }
+      .modal { width: 100%; max-height: 100vh; min-height: 100vh; border-radius: 0; }
+      .modal-head, .modal-body { padding-right: 1rem; padding-left: 1rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
     }
   </style>
 </head>
 <body>
   <header class="header">
-    <h1>LINBO Patchless</h1>
-    <span class="subtitle">Treiber Manager</span>
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">LP</div>
+      <div class="brand-copy">
+        <h1>LINBO Patchless</h1>
+        <div class="subtitle">Windows-Treiber zentral verwalten</div>
+      </div>
+    </div>
+    <div class="service-pill" aria-live="polite">
+      <span class="service-dot" id="serviceStateDot" aria-hidden="true"></span>
+      <span id="serviceStateText">Status wird geprüft</span>
+      <span class="service-version" id="serviceVersion"></span>
+    </div>
   </header>
 
   <main class="container">
     <div class="notice notice-info" id="notice" role="status" aria-live="polite" hidden></div>
-    <aside class="notice notice-info setup-note">
-      Für eine vollständig automatische Installation muss im Windows-Masterimage einmalig der
-      <a href="/downloads/Install-LinboPatchlessTask.ps1" download>geprüfte SYSTEM-Starttask</a>
-      als Administrator eingerichtet und das Image anschließend neu aufgenommen werden.
-      Ohne diesen Task bleibt nur der Fallback beim nächsten Administrator-Login.
-    </aside>
-    <div class="status" id="status" aria-live="polite"></div>
 
-    <section class="card" aria-labelledby="profilesHeading">
-      <div class="card-header">
-        <h2 id="profilesHeading">Treiber-Profile</h2>
+    <section id="overviewView" aria-labelledby="profilesHeading">
+      <div class="view-heading">
+        <div>
+          <div class="eyebrow">Treiberverwaltung</div>
+          <h2 id="profilesHeading">Treiberprofile</h2>
+          <p>Hardware erkennen, passende Treiber ablegen und einem LINBO-Image zuweisen.</p>
+        </div>
         <div class="actions">
-          <button class="btn btn-primary" id="scanButton" type="button">+ Neues Profil</button>
-          <button class="btn btn-secondary" id="refreshButton" type="button">Aktualisieren</button>
+          <button class="btn btn-secondary" id="refreshButton" type="button">Ansicht aktualisieren</button>
+          <button class="btn btn-primary" id="scanButton" type="button">+ Profil anlegen</button>
         </div>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Profil</th><th>Hardware</th><th>Treiber</th><th>Image</th><th>Aktionen</th></tr>
-          </thead>
-          <tbody id="profiles"></tbody>
-        </table>
+
+      <div class="metric-grid" aria-label="Profilübersicht">
+        <div class="metric">
+          <span class="metric-label">Profile gesamt</span>
+          <strong class="metric-value" id="profileTotal">0</strong>
+          <span class="metric-note">erkannte Hardwaremodelle</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Einsatzbereit</span>
+          <strong class="metric-value" id="profileReady">0</strong>
+          <span class="metric-note">mit Treibern und Image</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Noch offen</span>
+          <strong class="metric-value" id="profileIncomplete">0</strong>
+          <span class="metric-note">benötigt eine Zuweisung</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">LINBO-Images</span>
+          <strong class="metric-value" id="imageTotal">0</strong>
+          <span class="metric-note">zur Zuweisung verfügbar</span>
+        </div>
       </div>
+
+      <aside class="setup-guide">
+        <div class="setup-icon" aria-hidden="true">1×</div>
+        <div>
+          <h3>Windows-Image einmalig vorbereiten</h3>
+          <p>Der SYSTEM-Starttask muss genau einmal im Masterimage eingerichtet werden. Neue Treiber verwaltest du danach nur noch hier.</p>
+        </div>
+        <a class="btn btn-secondary" href="/downloads/Install-LinboPatchlessTask.ps1" download>PowerShell-Skript laden</a>
+      </aside>
+
+      <div class="section-toolbar">
+        <div>
+          <h3>Vorhandene Profile</h3>
+          <p>Wähle ein Hardwaremodell aus, um Treiber und Image-Zuweisung zu bearbeiten.</p>
+        </div>
+      </div>
+      <div class="profiles-grid" id="profiles" aria-live="polite"></div>
+
+      <details class="technical-details">
+        <summary>Systemdetails anzeigen</summary>
+        <div class="details-content">
+          <div class="status" id="status" aria-live="polite"></div>
+        </div>
+      </details>
     </section>
 
-    <section class="card" id="profileDetail" aria-labelledby="detailHeading" hidden>
-      <div class="card-header">
-        <h2 id="detailHeading">Profil</h2>
+    <section id="profileDetail" aria-labelledby="detailHeading" hidden>
+      <div class="back-row">
+        <button class="btn btn-quiet" id="detailCloseButton" type="button">← Zurück zu allen Profilen</button>
         <div class="actions">
           <button class="btn btn-secondary btn-sm" id="detailRefreshButton" type="button">Profil aktualisieren</button>
-          <button class="btn btn-secondary btn-sm" id="detailCloseButton" type="button">Schließen</button>
         </div>
       </div>
-      <div class="summary" id="profileSummary"></div>
 
-      <div class="detail-grid">
-        <section class="panel" aria-labelledby="imageHeading">
-          <h3 id="imageHeading">Image-Zuweisung</h3>
-          <form id="imageForm">
-            <div class="form-group">
-              <label for="imageSelect">Verfügbares LINBO-Image</label>
-              <select class="input" id="imageSelect"></select>
-              <div class="help" id="imageHelp">Die Zuweisung erzeugt bzw. aktualisiert das .driverpostsync des Images.</div>
+      <div class="card">
+        <div class="detail-title-row">
+          <div>
+            <div class="eyebrow">Treiberprofil</div>
+            <h2 id="detailHeading">Profil</h2>
+          </div>
+          <span class="badge badge-warning" id="detailStatus">Noch nicht vollständig</span>
+        </div>
+
+        <div class="workflow">
+          <section class="panel workflow-step" aria-labelledby="hardwareHeading">
+            <div class="step-heading">
+              <span class="step-number">1</span>
+              <div>
+                <h3 id="hardwareHeading">Hardware erkennen</h3>
+                <p>Das Profil wird anhand dieser DMI-Werte ausgewählt.</p>
+              </div>
             </div>
-            <div class="actions">
-              <button class="btn btn-primary" id="assignImageButton" type="submit">Zuweisen</button>
-              <button class="btn btn-danger" id="removeImageButton" type="button">Zuweisung entfernen</button>
+            <div class="step-content">
+              <div class="summary" id="profileSummary"></div>
+              <details class="advanced-details">
+                <summary>Erweiterte Zuordnung (match.conf)</summary>
+                <div class="details-content">
+                  <div class="card-header actions-top">
+                    <span class="help">Manuelle Hersteller- und Produktregeln</span>
+                    <span class="help" id="matchCounter">0 / 10240 Zeichen</span>
+                  </div>
+                  <textarea class="input" id="matchConf" maxlength="10240" spellcheck="false" aria-describedby="matchHelp"></textarea>
+                  <div class="help" id="matchHelp">Im Abschnitt [match] sind vendor und ein oder mehrere product-Einträge möglich.</div>
+                  <div class="actions actions-top">
+                    <button class="btn btn-primary btn-sm" id="saveMatchButton" type="button">Speichern</button>
+                    <button class="btn btn-secondary btn-sm" id="reloadMatchButton" type="button">Neu laden</button>
+                  </div>
+                </div>
+              </details>
             </div>
-          </form>
+          </section>
+
+          <section class="panel workflow-step" aria-labelledby="transferHeading">
+            <div class="step-heading">
+              <span class="step-number">2</span>
+              <div>
+                <h3 id="transferHeading">Treiber bereitstellen</h3>
+                <p>Lade das Treiberpaket für dieses Hardwaremodell hoch.</p>
+              </div>
+            </div>
+            <div class="step-content">
+              <form id="extractForm">
+                <div class="upload-box">
+                  <label for="archiveFile">Treiberpaket auswählen</label>
+                  <input class="input" id="archiveFile" type="file" accept=".zip,.7z,.exe,application/zip,application/x-7z-compressed" required>
+                  <div class="help">ZIP, 7z oder selbstentpackende EXE-Datei. Das Paket wird in dieses Profil entpackt.</div>
+                </div>
+                <button class="btn btn-primary" id="extractButton" type="submit">Paket hochladen und entpacken</button>
+              </form>
+
+              <details class="advanced-details">
+                <summary>Einzelne Datei hinzufügen</summary>
+                <div class="details-content">
+                  <form id="uploadForm">
+                    <div class="form-group actions-top">
+                      <label for="driverFile">Treiberdatei</label>
+                      <input class="input" id="driverFile" type="file" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="driverPath">Zielpfad im Profil (optional)</label>
+                      <input class="input" id="driverPath" type="text" maxlength="1024" placeholder="z. B. Netzwerk/treiber.inf">
+                      <div class="help">Leer lassen, um den ursprünglichen Dateinamen zu verwenden.</div>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" id="uploadButton" type="submit">Datei hochladen</button>
+                  </form>
+                </div>
+              </details>
+            </div>
+          </section>
+
+          <section class="panel workflow-step" aria-labelledby="imageHeading">
+            <div class="step-heading">
+              <span class="step-number">3</span>
+              <div>
+                <h3 id="imageHeading">LINBO-Image zuweisen</h3>
+                <p>Bestimme, mit welchem Windows-Image die Treiber verteilt werden.</p>
+              </div>
+            </div>
+            <div class="step-content">
+              <form id="imageForm">
+                <div class="form-group">
+                  <label for="imageSelect">Verfügbares Image</label>
+                  <select class="input" id="imageSelect"></select>
+                  <div class="help" id="imageHelp">Die Zuweisung erzeugt bzw. aktualisiert automatisch das .driverpostsync des Images.</div>
+                </div>
+                <div class="actions">
+                  <button class="btn btn-primary" id="assignImageButton" type="submit">Image zuweisen</button>
+                </div>
+              </form>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel" aria-labelledby="filesHeading">
+          <div class="card-header">
+            <div>
+              <h3 id="filesHeading">Dateien in diesem Profil</h3>
+              <div class="help">Kontrolliere hier den Inhalt des entpackten Treiberpakets.</div>
+            </div>
+            <button class="btn btn-secondary btn-sm" id="filesRefreshButton" type="button">Dateiliste aktualisieren</button>
+          </div>
+          <div class="table-wrap">
+            <table class="files-table">
+              <thead><tr><th>Pfad</th><th>Typ</th><th>Größe</th><th>Aktion</th></tr></thead>
+              <tbody id="files"></tbody>
+            </table>
+          </div>
         </section>
 
-        <section class="panel" aria-labelledby="transferHeading">
-          <h3 id="transferHeading">Treiber hinzufügen</h3>
-          <form id="uploadForm">
-            <div class="form-group">
-              <label for="driverFile">Einzelne Treiberdatei hochladen</label>
-              <input class="input" id="driverFile" type="file" required>
-            </div>
-            <div class="form-group">
-              <label for="driverPath">Zielpfad im Profil (optional)</label>
-              <input class="input" id="driverPath" type="text" maxlength="1024" placeholder="z. B. Netzwerk/treiber.inf">
-              <div class="help">Leer lassen, um den ursprünglichen Dateinamen zu verwenden.</div>
-            </div>
-            <button class="btn btn-primary" id="uploadButton" type="submit">Datei hochladen</button>
-          </form>
-          <hr class="separator">
-          <form id="extractForm">
-            <div class="form-group">
-              <label for="archiveFile">Treiberpaket entpacken</label>
-              <input class="input" id="archiveFile" type="file" accept=".zip,.7z,.exe,application/zip,application/x-7z-compressed" required>
-              <div class="help">Unterstützt ZIP, 7z und selbstentpackende EXE-Dateien.</div>
-            </div>
-            <button class="btn btn-primary" id="extractButton" type="submit">Archiv entpacken</button>
-          </form>
-        </section>
+        <aside class="danger-zone">
+          <div>
+            <h3>Profilverwaltung</h3>
+            <p>Diese Aktionen entfernen Zuweisungen oder das vollständige Profil.</p>
+          </div>
+          <div class="actions">
+            <button class="btn btn-danger-outline btn-sm" id="removeImageButton" type="button">Image-Zuweisung entfernen</button>
+            <button class="btn btn-danger btn-sm" id="deleteProfileButton" type="button">Profil löschen</button>
+          </div>
+        </aside>
       </div>
-
-      <section class="panel panel-spaced" aria-labelledby="matchHeading">
-        <div class="card-header">
-          <h3 id="matchHeading">match.conf</h3>
-          <span class="help" id="matchCounter">0 / 10240 Zeichen</span>
-        </div>
-        <textarea class="input" id="matchConf" maxlength="10240" spellcheck="false" aria-describedby="matchHelp"></textarea>
-        <div class="help" id="matchHelp">Im Abschnitt [match] sind vendor und ein oder mehrere product-Einträge möglich.</div>
-        <div class="actions actions-top">
-          <button class="btn btn-primary" id="saveMatchButton" type="button">match.conf speichern</button>
-          <button class="btn btn-secondary" id="reloadMatchButton" type="button">Neu laden</button>
-        </div>
-      </section>
-
-      <section class="panel" aria-labelledby="filesHeading">
-        <div class="card-header">
-          <h3 id="filesHeading">Dateien im Profil</h3>
-          <button class="btn btn-secondary btn-sm" id="filesRefreshButton" type="button">Dateiliste aktualisieren</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Pfad</th><th>Typ</th><th>Größe</th><th>Aktion</th></tr></thead>
-            <tbody id="files"></tbody>
-          </table>
-        </div>
-      </section>
     </section>
 
-    <section class="card" aria-labelledby="logHeading">
-      <div class="card-header">
-        <h2 id="logHeading">Log</h2>
-        <button class="btn btn-secondary btn-sm" id="clearLogButton" type="button">Leeren</button>
+    <details class="technical-details" id="activityDetails">
+      <summary id="logHeading">Technische Aktivitäten und Fehlerdetails</summary>
+      <div class="details-content">
+        <div class="actions actions-end">
+          <button class="btn btn-secondary btn-sm" id="clearLogButton" type="button">Protokoll leeren</button>
+        </div>
+        <div id="log" role="log" aria-live="polite">Bereit.</div>
       </div>
-      <div id="log" role="log" aria-live="polite">Bereit.</div>
-    </section>
+    </details>
   </main>
 
   <div class="modal-overlay" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanModalHeading" aria-hidden="true">
     <div class="modal">
-      <h3 id="scanModalHeading">HWInfo Scan — Neues Profil</h3>
-      <form id="scanForm">
-        <div class="form-group">
-          <label for="inventoryHost">LINBO-Serverinventar</label>
-          <select class="input" id="inventoryHost" disabled>
-            <option value="">Inventar wird geladen …</option>
-          </select>
-          <div class="help" id="inventoryHelp">LINBO lädt Hardwaredaten beim ersten Start bzw. nach einem Cache-Neuaufbau selbst zum Server.</div>
-          <div class="actions actions-top">
-            <button class="btn btn-primary" id="inventoryCreateButton" type="button" disabled>Aus Inventar erstellen</button>
-            <button class="btn btn-secondary" id="inventoryRefreshButton" type="button">Inventar neu laden</button>
+      <div class="modal-head">
+        <div>
+          <h3 id="scanModalHeading">Neues Treiberprofil anlegen</h3>
+          <p>Wähle die Hardware bevorzugt aus dem vorhandenen LINBO-Inventar.</p>
+        </div>
+        <button class="modal-close" id="scanCloseButton" type="button" aria-label="Dialog schließen">×</button>
+      </div>
+      <div class="modal-body">
+        <form id="scanForm">
+          <section class="method-card">
+            <div class="method-label">
+              <h4>Aus LINBO-Inventar</h4>
+              <span class="badge badge-green">Empfohlen</span>
+            </div>
+            <div class="form-group">
+              <label for="inventoryHost">Erkannter Client</label>
+              <select class="input" id="inventoryHost" disabled>
+                <option value="">Inventar wird geladen …</option>
+              </select>
+              <div class="help" id="inventoryHelp">LINBO lädt Hardwaredaten beim ersten Start bzw. nach einem Cache-Neuaufbau selbst zum Server.</div>
+            </div>
+            <div class="actions">
+              <button class="btn btn-primary" id="inventoryCreateButton" type="button" disabled>Profil aus Inventar anlegen</button>
+              <button class="btn btn-quiet btn-sm" id="inventoryRefreshButton" type="button">Inventar neu laden</button>
+            </div>
+          </section>
+
+          <details class="method-card advanced-details">
+            <summary>Kein Inventar vorhanden? Live-Scan verwenden</summary>
+            <div class="details-content">
+              <div class="form-group actions-top">
+                <label for="scanIp">IP des gestarteten LINBO-Clients</label>
+                <input class="input" id="scanIp" inputmode="decimal" autocomplete="off" placeholder="z. B. 10.0.0.105">
+                <div class="help">Der Client muss in LINBO laufen und per SSH erreichbar sein. Zielbereich und Hostkey werden serverseitig geprüft.</div>
+              </div>
+              <button class="btn btn-primary" id="scanSubmitButton" type="submit">Client scannen und Profil anlegen</button>
+            </div>
+          </details>
+
+          <div class="actions actions-end">
+            <button class="btn btn-secondary" id="scanCancelButton" type="button">Abbrechen</button>
           </div>
-        </div>
-        <hr class="separator">
-        <div class="form-group">
-          <label for="scanIp">Live-SSH-Fallback: IP des gestarteten LINBO-Clients</label>
-          <input class="input" id="scanIp" inputmode="decimal" autocomplete="off" placeholder="z. B. 10.0.0.105" required>
-          <div class="help">Nur verwenden, wenn kein passendes Serverinventar vorliegt. Der Zielbereich und der LINBO-Hostkey werden serverseitig geprüft.</div>
-        </div>
-        <div class="actions actions-end">
-          <button class="btn btn-secondary" id="scanCancelButton" type="button">Abbrechen</button>
-          <button class="btn btn-primary" id="scanSubmitButton" type="submit">Scannen und Profil erstellen</button>
-        </div>
-      </form>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -264,9 +689,16 @@
       return button;
     }
 
+    let modalReturnFocus = null;
     function setModal(modal, open) {
+      if (open) modalReturnFocus = document.activeElement;
       modal.classList.toggle('active', open);
       modal.setAttribute('aria-hidden', open ? 'false' : 'true');
+      document.body.classList.toggle('modal-open', open);
+      if (!open && modalReturnFocus && typeof modalReturnFocus.focus === 'function') {
+        modalReturnFocus.focus();
+        modalReturnFocus = null;
+      }
     }
 
     async function showScanModal() {
@@ -389,6 +821,10 @@
       tbody.replaceChildren(row);
     }
 
+    function setProfileMessage(message) {
+      byId('profiles').replaceChildren(makeElement('div', 'empty', message));
+    }
+
     function addStatusItem(container, label, value) {
       const item = makeElement('div', 'status-item');
       item.append(makeElement('div', 'label', label), makeElement('div', 'value', value));
@@ -397,8 +833,14 @@
 
     async function loadStatus() {
       const container = byId('status');
+      const dot = byId('serviceStateDot');
+      const stateText = byId('serviceStateText');
+      const version = byId('serviceVersion');
       container.replaceChildren();
       addStatusItem(container, 'Service', 'Prüfe …');
+      dot.className = 'service-dot';
+      stateText.textContent = 'Status wird geprüft';
+      version.textContent = '';
       try {
         const response = await fetch('/health', { cache: 'no-store', credentials: 'same-origin' });
         const health = await decodeResponse(response);
@@ -407,7 +849,11 @@
         }
         container.replaceChildren();
         const pathsReady = Boolean(health && health.drivers && health.drivers.exists && health.linbo && health.linbo.exists);
-        addStatusItem(container, 'Service', health.ready && pathsReady ? 'Bereit' : 'Nicht bereit');
+        const ready = Boolean(health.ready && pathsReady);
+        dot.className = ready ? 'service-dot ready' : 'service-dot error';
+        stateText.textContent = ready ? 'Service bereit' : 'Service nicht bereit';
+        version.textContent = health && health.version ? 'v' + health.version : '';
+        addStatusItem(container, 'Service', ready ? 'Bereit' : 'Nicht bereit');
         addStatusItem(container, 'Version', health && health.version ? health.version : '–');
         addStatusItem(container, 'Treiber-Pfad', health && health.drivers ? health.drivers.base : '–');
         addStatusItem(container, 'LINBO', health && health.linbo && health.linbo.exists ? 'OK' : 'Pfad fehlt');
@@ -416,6 +862,9 @@
       } catch (error) {
         container.replaceChildren();
         addStatusItem(container, 'Service', 'Nicht erreichbar');
+        dot.className = 'service-dot error';
+        stateText.textContent = 'Service nicht erreichbar';
+        version.textContent = '';
         reportError('Status konnte nicht geladen werden', error);
       }
     }
@@ -424,10 +873,40 @@
       return String((profile && (profile.folder || profile.name)) || '');
     }
 
+    function isProfileReady(profile) {
+      return Boolean(profile && profile.hasDrivers && profile.image);
+    }
+
+    function updateOverviewMetrics() {
+      const profiles = state.profiles.filter((profile) => profileName(profile));
+      const ready = profiles.filter(isProfileReady).length;
+      byId('profileTotal').textContent = String(profiles.length);
+      byId('profileReady').textContent = String(ready);
+      byId('profileIncomplete').textContent = String(Math.max(0, profiles.length - ready));
+      byId('imageTotal').textContent = String(state.images.length);
+    }
+
+    function renderDetailStatus(profile) {
+      const target = byId('detailStatus');
+      const ready = isProfileReady(profile);
+      target.className = ready ? 'badge badge-green' : 'badge badge-warning';
+      if (ready) {
+        target.textContent = 'Einsatzbereit';
+        return;
+      }
+      const missing = [];
+      if (!profile || !profile.hasDrivers) missing.push('Treiber');
+      if (!profile || !profile.image) missing.push('Image');
+      target.textContent = missing.length
+        ? missing.join(' und ') + (missing.length > 1 ? ' fehlen' : ' fehlt')
+        : 'Noch nicht vollständig';
+    }
+
     function renderProfiles() {
-      const tbody = byId('profiles');
+      const container = byId('profiles');
+      updateOverviewMetrics();
       if (!state.profiles.length) {
-        setTableMessage(tbody, 5, 'Keine Profile vorhanden. Starte einen HWInfo-Scan, um ein Profil zu erstellen.');
+        setProfileMessage('Noch keine Profile vorhanden. Lege ein Profil aus dem LINBO-Inventar an, um zu starten.');
         return;
       }
 
@@ -435,31 +914,52 @@
       for (const profile of state.profiles) {
         const name = profileName(profile);
         if (!name) continue;
-        const row = document.createElement('tr');
-        if (name === state.selectedName) row.classList.add('selected');
+        const ready = isProfileReady(profile);
+        const card = makeElement('article', 'profile-card');
+        const head = makeElement('div', 'profile-card-head');
+        const identity = document.createElement('div');
+        identity.appendChild(makeElement('h4', '', name));
+        identity.appendChild(makeElement(
+          'div',
+          'profile-hardware',
+          [profile.vendor, profile.product].filter(Boolean).join(' · ') || 'Hardware nicht angegeben',
+        ));
+        head.append(identity, makeElement(
+          'span',
+          ready ? 'badge badge-green' : 'badge badge-warning',
+          ready ? 'Einsatzbereit' : 'Noch offen',
+        ));
 
-        const nameCell = document.createElement('td');
-        nameCell.appendChild(makeElement('strong', '', name));
-
-        const hardwareCell = document.createElement('td');
-        hardwareCell.appendChild(makeElement('div', '', profile.vendor || '–'));
-        hardwareCell.appendChild(makeElement('div', 'muted', profile.product || '–'));
-
-        const filesCell = document.createElement('td');
+        const metadata = makeElement('div', 'profile-meta');
         const count = Number.isFinite(Number(profile.fileCount)) ? Number(profile.fileCount) : 0;
-        filesCell.appendChild(makeElement('span', 'badge badge-blue', count + ' Dateien · ' + formatBytes(profile.totalSize)));
+        const filesMeta = makeElement('div', 'profile-meta-item');
+        filesMeta.append(
+          makeElement('span', 'profile-meta-label', 'Dateien'),
+          makeElement('span', 'profile-meta-value', count + ' · ' + formatBytes(profile.totalSize)),
+        );
+        const imageMeta = makeElement('div', 'profile-meta-item');
+        imageMeta.append(
+          makeElement('span', 'profile-meta-label', 'LINBO-Image'),
+          makeElement('span', 'profile-meta-value', profile.image || 'Nicht zugewiesen'),
+        );
+        metadata.append(filesMeta, imageMeta);
 
-        const imageCell = document.createElement('td');
-        imageCell.appendChild(makeElement('span', profile.image ? 'badge badge-green' : 'badge badge-gray', profile.image || 'nicht zugewiesen'));
-
-        const actionCell = makeElement('td', 'actions');
-        actionCell.appendChild(makeButton('Öffnen', 'btn btn-secondary btn-sm', () => openProfile(name)));
-        actionCell.appendChild(makeButton('Löschen', 'btn btn-danger btn-sm', () => deleteProfile(name)));
-
-        row.append(nameCell, hardwareCell, filesCell, imageCell, actionCell);
-        fragment.appendChild(row);
+        const missing = [];
+        if (!profile.hasDrivers) missing.push('Treiberpaket');
+        if (!profile.image) missing.push('Image-Zuweisung');
+        const footer = makeElement('div', 'profile-card-footer');
+        footer.append(
+          makeElement('span', 'profile-hint', ready ? 'Bereit für die Verteilung' : 'Offen: ' + missing.join(', ')),
+          makeButton('Profil bearbeiten', 'btn btn-secondary btn-sm', () => openProfile(name)),
+        );
+        card.append(head, metadata, footer);
+        fragment.appendChild(card);
       }
-      tbody.replaceChildren(fragment);
+      if (!fragment.childNodes.length) {
+        setProfileMessage('Keine gültigen Profile gefunden.');
+        return;
+      }
+      container.replaceChildren(fragment);
     }
 
     async function fetchProfiles() {
@@ -501,6 +1001,7 @@
       const images = await apiData('/available-images');
       state.images = Array.isArray(images) ? images.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'de')) : [];
       state.imagesLoaded = true;
+      updateOverviewMetrics();
       const selected = state.profiles.find((profile) => profileName(profile) === state.selectedName);
       renderImageSelect(selected && selected.image ? String(selected.image) : '');
       return state.images;
@@ -512,16 +1013,16 @@
       const vendor = match && match.vendor !== undefined ? match.vendor : profile && profile.vendor;
       const products = match && Array.isArray(match.products) ? match.products.join(', ') : profile && profile.product;
       const parts = [
-        ['Profil: ', state.selectedName || '–'],
-        ['Hersteller: ', vendor || '–'],
-        ['Produkt: ', products || '–'],
-        ['Image: ', profile && profile.image ? profile.image : 'nicht zugewiesen'],
+        ['Hersteller', vendor || '–'],
+        ['Produkt / Modell', products || '–'],
       ];
-      parts.forEach((part, index) => {
-        const wrapper = document.createElement('span');
-        wrapper.append(makeElement('strong', '', part[0]), document.createTextNode(String(part[1])));
+      parts.forEach((part) => {
+        const wrapper = makeElement('div', 'summary-item');
+        wrapper.append(
+          makeElement('span', 'summary-item-label', part[0]),
+          makeElement('span', 'summary-item-value', part[1]),
+        );
         summary.appendChild(wrapper);
-        if (index < parts.length - 1) summary.appendChild(document.createTextNode(' · '));
       });
     }
 
@@ -606,6 +1107,7 @@
       const requestToken = ++state.detailRequest;
       const profile = state.profiles.find((entry) => profileName(entry) === name);
       byId('detailHeading').textContent = 'Profil: ' + name;
+      renderDetailStatus(profile);
       renderProfileSummary(profile, null);
       byId('matchConf').value = '';
       byId('matchConf').disabled = true;
@@ -619,20 +1121,23 @@
 
     async function openProfile(name) {
       state.selectedName = name;
+      byId('overviewView').hidden = true;
       byId('profileDetail').hidden = false;
       renderProfiles();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       if (!state.imagesLoaded) {
         try { await fetchImages(); } catch (error) { reportError('Images konnten nicht geladen werden', error); }
       }
       await loadProfileDetails(name);
-      if (state.selectedName === name) byId('profileDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function closeProfile() {
       state.detailRequest += 1;
       state.selectedName = null;
       byId('profileDetail').hidden = true;
+      byId('overviewView').hidden = false;
       renderProfiles();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     async function refreshAll() {
@@ -640,7 +1145,7 @@
       await withBusy(button, 'Lade …', async () => {
         const results = await Promise.allSettled([fetchProfiles(), fetchImages()]);
         if (results[0].status === 'rejected') {
-          if (!state.profiles.length) setTableMessage(byId('profiles'), 5, 'Profile konnten nicht geladen werden. Details stehen im Log.');
+          if (!state.profiles.length) setProfileMessage('Profile konnten nicht geladen werden. Details stehen im technischen Protokoll.');
           reportError('Profile konnten nicht geladen werden', results[0].reason);
         }
         if (results[1].status === 'rejected') reportError('Images konnten nicht geladen werden', results[1].reason);
@@ -879,7 +1384,10 @@
 
     async function refreshAfterFileChange(name) {
       try { await fetchProfiles(); } catch (error) { reportError('Profile konnten nicht aktualisiert werden', error); }
-      if (state.selectedName === name) await loadFiles(name);
+      if (state.selectedName === name) {
+        renderDetailStatus(state.profiles.find((entry) => profileName(entry) === name));
+        await loadFiles(name);
+      }
     }
 
     async function uploadDriver(event) {
@@ -966,6 +1474,7 @@
 
     function bindEvents() {
       byId('scanButton').addEventListener('click', showScanModal);
+      byId('scanCloseButton').addEventListener('click', closeScanModal);
       byId('scanCancelButton').addEventListener('click', closeScanModal);
       byId('inventoryHost').addEventListener('change', syncInventoryButton);
       byId('inventoryCreateButton').addEventListener('click', createProfileFromInventory);
@@ -987,6 +1496,9 @@
       byId('imageSelect').addEventListener('change', syncImageButtons);
       byId('imageForm').addEventListener('submit', assignImage);
       byId('removeImageButton').addEventListener('click', removeImage);
+      byId('deleteProfileButton').addEventListener('click', () => {
+        if (state.selectedName) deleteProfile(state.selectedName);
+      });
       byId('matchConf').addEventListener('input', updateMatchCounter);
       byId('saveMatchButton').addEventListener('click', saveMatchConf);
       byId('reloadMatchButton').addEventListener('click', () => {
@@ -1015,7 +1527,7 @@
 
     async function init() {
       bindEvents();
-      setTableMessage(byId('profiles'), 5, 'Lade Profile …');
+      setProfileMessage('Profile werden geladen …');
       renderImageSelect('');
       await loadStatus();
       await refreshAll();

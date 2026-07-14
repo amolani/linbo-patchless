@@ -138,8 +138,17 @@ Paketdienst nicht überschreibt. Eine unbekannte lokale Unit wird nicht gelösch
 sondern führt zu einer klaren Fehlermeldung. Der alte Anwendungsbaum unter
 `/opt/linbo-patchless` bleibt zunächst als Rückfallkopie erhalten.
 
-Der Dienst lauscht sicherheitsbewusst nur auf `http://127.0.0.1:3001/`. Für
-einen einzelnen Administrationszugriff genügt ein SSH-Tunnel:
+Bei einer frischen Debian-Installation ermittelt der Konfigurator die interne
+Adresse des linuxmuster-Servers bevorzugt aus dessen `addc`-Eintrag in der
+`devices.csv`. Die Adresse muss privat und tatsächlich auf dem Server gebunden
+sein. Patchless ist danach direkt unter
+`http://<ermittelte-server-ip>:3001/` erreichbar. Auf dem Referenzserver lautet
+die URL beispielsweise `http://10.0.0.14:3001/`; diese IP ist nicht im Paket
+fest einprogrammiert.
+
+Findet der Konfigurator keine eindeutige private Serveradresse, bleibt der
+Dienst auf `127.0.0.1` beschränkt. Dann genügt für einen einzelnen
+Administrationszugriff ein SSH-Tunnel:
 
 ```bash
 ssh -L 3001:127.0.0.1:3001 root@<server>
@@ -151,9 +160,29 @@ eine gehärtete Vorlage steht in
 [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md). Da Patchless selbst keine
 Benutzeranmeldung besitzt, muss dieser Proxy Administratoren authentifizieren.
 Die Installation migriert den früheren impliziten Wildcard-Bind `0.0.0.0` auf
-localhost. Eine erneute Klartextfreigabe erfordert die bewusste Bestätigung
-`PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true` sowie den Namen oder die IP-Adresse in
-`PATCHLESS_ALLOWED_HOSTS` und wird nicht empfohlen.
+localhost.
+
+Die automatisch erkannte Konfiguration entspricht diesen drei Werten in
+`/etc/linbo-patchless/env`:
+
+```ini
+PATCHLESS_HOST=10.0.0.14
+PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true
+PATCHLESS_ALLOWED_HOSTS=10.0.0.14
+```
+
+Anschließend genügt:
+
+```bash
+systemctl restart linbo-patchless
+```
+
+Die Oberfläche ist dann ohne Tunnel unter der jeweiligen Server-IP erreichbar.
+Die Bindung an eine konkrete interne IP ist sicherer als `0.0.0.0`, stellt aber
+keine Anmeldung bereit: Jeder Client, der diese Adresse und den Port erreichen
+kann, kann Patchless bedienen. Produktiv sollte der Zugriff deshalb auf ein
+Admin-VLAN bzw. per Firewall eingeschränkt oder über einen authentifizierenden
+HTTPS-Reverse-Proxy veröffentlicht werden.
 
 ## Bedienung
 
@@ -268,9 +297,9 @@ Besonders wichtig:
 
 | Variable | Standard/Zweck |
 |---|---|
-| `PATCHLESS_HOST` | `127.0.0.1`; Zugriff per Tunnel oder HTTPS-Proxy |
+| `PATCHLESS_HOST` | bei frischer Paketinstallation automatisch erkannte interne Server-IP; bei uneindeutiger Erkennung `127.0.0.1` |
 | `PATCHLESS_ALLOW_PLAINTEXT_REMOTE` | ausdrückliche Betreiberbestätigung für einen unsicheren Remote-Bind |
-| `PATCHLESS_ALLOWED_HOSTS` | explizite öffentliche Hostnamen eines lokalen Reverse-Proxys; keine Wildcards |
+| `PATCHLESS_ALLOWED_HOSTS` | explizite Hostnamen oder IP-Adressen für HTTP-Anfragen; keine Wildcards |
 | `DRIVERS_BASE` | `/srv/linbo/drivers` |
 | `LINBO_DIR` | `/srv/linbo` |
 | `LINBO_HWINFO_DIR` | `/var/log/linuxmuster/linbo` |

@@ -20,12 +20,14 @@ Proof-of-Concept ohne echte Zugangsdaten.
 
 - Die Anwendung besitzt bewusst keine eigene Benutzeranmeldung. Ihre API kann
   Treiberprofile, Dateien und Image-Hooks verändern und gehört deshalb nicht
-  direkt in ein Client- oder öffentliches Netz. Der eingebaute Server bindet
-  standardmäßig nur `127.0.0.1`; Remotezugriff erfolgt per administrativem
-  SSH-Tunnel oder über einen **authentifizierenden** HTTPS-Reverse-Proxy.
+  in ein öffentliches Netz. Eine frische Paketinstallation bindet an die
+  automatisch erkannte, konkrete private Adresse des linuxmuster-Servers. Diese
+  Adresse darf nur aus einem vertrauenswürdigen Verwaltungsnetz erreichbar sein.
+  Andernfalls sind ein administrativer SSH-Tunnel oder ein
+  **authentifizierender** HTTPS-Reverse-Proxy zu verwenden.
 - HTTP verschlüsselt Uploads und Verwaltungsdaten nicht. Der eingebaute Server
-  terminiert bewusst kein TLS. Deshalb bindet die Installation standardmäßig nur
-  `127.0.0.1`; Remotezugriff erfolgt per SSH-Tunnel oder HTTPS-Reverse-Proxy.
+  terminiert bewusst kein TLS. Der automatisch erkannte LAN-Bind darf deshalb
+  nicht über öffentliche oder unkontrollierte Netze geroutet werden.
   Alte, implizite `0.0.0.0`-Konfigurationen werden beim Update auf localhost
   migriert, sofern der Betreiber Klartext-Remotezugriff nicht ausdrücklich
   bestätigt.

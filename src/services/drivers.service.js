@@ -557,10 +557,13 @@ async function listProfiles() {
       const content = await fs.readFile(matchConfPath, 'utf-8');
       const parsed = parseMatchConf(content);
 
-      // Check if dir has files beyond match.conf
+      // Profile metadata alone does not make a driver profile deployable.
       const dirPath = path.join(DRIVERS_BASE, profileName);
-      const files = await fs.readdir(dirPath);
-      const hasDrivers = files.some(f => f !== 'match.conf');
+      const metadataFiles = new Set(['match.conf', 'image.conf', '.extracting']);
+      const profileEntries = await listDirRecursive(dirPath, '');
+      const hasDrivers = profileEntries.some(file => (
+        !file.isDirectory && !metadataFiles.has(file.path)
+      ));
 
       // Count files and total size for the profile
       const fileCount = await countFiles(dirPath);

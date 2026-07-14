@@ -403,9 +403,71 @@ read_env_value() {
     ' "$ENV_FILE"
 }
 
-ensure_env PATCHLESS_HOST "127.0.0.1"
-ensure_env PATCHLESS_ALLOW_PLAINTEXT_REMOTE "false"
+is_private_ipv4() {
+    local address="$1" first second third fourth
+    [[ "$address" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    IFS=. read -r first second third fourth <<< "$address"
+    (( 10#$first <= 255 && 10#$second <= 255 && 10#$third <= 255 && 10#$fourth <= 255 )) || return 1
+    (( 10#$first == 10 )) && return 0
+    (( 10#$first == 172 && 10#$second >= 16 && 10#$second <= 31 )) && return 0
+    (( 10#$first == 192 && 10#$second == 168 ))
+}
+
+is_local_ipv4() {
+    local expected="$1"
+    ip -4 -o address show scope global 2>/dev/null \
+        | awk '{ value = $4; sub(/\/.*/, "", value); print value }' \
+        | grep -Fqx -- "$expected"
+}
+
+detect_server_ipv4() {
+    local device address role candidate="" count=0
+
+    if [[ -r "$DEVICES_CSV" ]]; then
+        while IFS=';' read -r device _ _ _ address _ _ _ role _; do
+            if [[ "$device" == "server" && "$role" == "addc" ]] && \
+               is_private_ipv4 "$address" && is_local_ipv4 "$address"; then
+                printf '%s\n' "$address"
+                return 0
+            fi
+        done < "$DEVICES_CSV"
+    fi
+
+    while read -r address; do
+        is_private_ipv4 "$address" || continue
+        if [[ "$address" != "$candidate" ]]; then
+            candidate="$address"
+            count=$((count + 1))
+        fi
+    done < <(ip -4 -o address show scope global 2>/dev/null \
+        | awk '{ value = $4; sub(/\/.*/, "", value); print value }' \
+        | sort -u)
+
+    if (( count == 1 )); then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+    return 1
+}
+
+DEFAULT_PATCHLESS_HOST="127.0.0.1"
+DEFAULT_ALLOW_PLAINTEXT_REMOTE="false"
+if [[ "$ENV_WAS_PRESENT" -eq 0 ]]; then
+    if DETECTED_SERVER_IP="$(detect_server_ipv4)"; then
+        DEFAULT_PATCHLESS_HOST="$DETECTED_SERVER_IP"
+        DEFAULT_ALLOW_PLAINTEXT_REMOTE="true"
+        log_info "Fresh installation will listen on detected internal server address $DETECTED_SERVER_IP"
+    else
+        log_warn "Could not determine one unambiguous private server address; keeping the loopback-only listener"
+    fi
+fi
+
+ensure_env PATCHLESS_HOST "$DEFAULT_PATCHLESS_HOST"
+ensure_env PATCHLESS_ALLOW_PLAINTEXT_REMOTE "$DEFAULT_ALLOW_PLAINTEXT_REMOTE"
 ensure_env PATCHLESS_PORT "3001"
+if [[ "$DEFAULT_ALLOW_PLAINTEXT_REMOTE" == "true" ]]; then
+    ensure_env PATCHLESS_ALLOWED_HOSTS "$DEFAULT_PATCHLESS_HOST"
+fi
 remove_env PATCHLESS_API_KEY_FILE
 remove_env PATCHLESS_API_KEY
 upsert_env DRIVERS_BASE "$DRIVERS_BASE"

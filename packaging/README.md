@@ -69,18 +69,24 @@ Administrators can reapply host integration and ACLs at any time with:
 sudo linbo-patchless-configure
 ```
 
-The service listens on `127.0.0.1:3001` by default. A local HTTPS reverse proxy
-does not require a different bind address. Keep the loopback bind and add its
-public name to `/etc/linbo-patchless/env`, for example:
+On a fresh installation, the configurator detects the private address of the
+linuxmuster `addc` host from `devices.csv`, verifies that it is assigned locally,
+and binds Patchless to that exact address. It writes the same address to
+`PATCHLESS_ALLOWED_HOSTS`. The package never hard-codes the reference-server
+address. If no single private address can be determined, it falls back to
+`127.0.0.1:3001`.
+
+A local HTTPS reverse proxy can keep the loopback bind and add its public name
+to `/etc/linbo-patchless/env`, for example:
 
 ```ini
 PATCHLESS_ALLOWED_HOSTS=linbo-drivers.example.internal
 TRUST_PROXY=1
 ```
 
-Only a deliberate direct interface bind requires `PATCHLESS_HOST`,
-`PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true`, and the exposed name or address in
-`PATCHLESS_ALLOWED_HOSTS`. For example:
+The detected direct interface bind consists of `PATCHLESS_HOST`,
+`PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true`, and the exposed address in
+`PATCHLESS_ALLOWED_HOSTS`. For example on the reference server:
 
 ```ini
 PATCHLESS_HOST=10.0.0.14

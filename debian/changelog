@@ -1,3 +1,11 @@
+linbo-patchless (1.0.2) unstable; urgency=medium
+
+  * Redesign the web interface around the hardware, driver, and image workflow.
+  * Detect the local linuxmuster server address for direct access on fresh
+    installations, while preserving existing administrator configuration.
+
+ -- amolani <noreply@github.com>  Tue, 14 Jul 2026 20:15:00 +0200
+
 linbo-patchless (1.0.1) unstable; urgency=medium
 
   * Give the service account exclusive ownership of its SSH private key so

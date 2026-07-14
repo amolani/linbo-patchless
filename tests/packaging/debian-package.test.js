@@ -176,7 +176,11 @@ describe('Debian package', () => {
     expect(postinst).toContain('/health/live');
     expect(postinst).toContain('single_quote = sprintf("%c", 39)');
     expect(postinst).not.toContain(String.raw`value ~ /^\"`);
-    expect(configurator).toContain('ensure_env PATCHLESS_HOST "127.0.0.1"');
+    expect(configurator).toContain('detect_server_ipv4');
+    expect(configurator).toContain('device" == "server" && "$role" == "addc"');
+    expect(configurator).toContain('DEFAULT_PATCHLESS_HOST="127.0.0.1"');
+    expect(configurator).toContain('ensure_env PATCHLESS_HOST "$DEFAULT_PATCHLESS_HOST"');
+    expect(configurator).toContain('ensure_env PATCHLESS_ALLOWED_HOSTS "$DEFAULT_PATCHLESS_HOST"');
     expect(configurator).toContain('chown "$SERVICE_USER":"$SERVICE_GROUP" "$CLIENT_KEY"');
     expect(configurator).toContain('chmod 0600 "$CLIENT_KEY"');
     expect(configurator).toContain('single_quote = sprintf("%c", 39)');

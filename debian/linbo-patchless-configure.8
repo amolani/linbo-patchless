@@ -1,4 +1,4 @@
-.TH LINBO-PATCHLESS-CONFIGURE 8 "July 2026" "linbo-patchless 1.0.1" "System Administration"
+.TH LINBO-PATCHLESS-CONFIGURE 8 "July 2026" "linbo-patchless 1.0.2" "System Administration"
 .SH NAME
 linbo-patchless-configure \- configure LINBO Patchless on a linuxmuster server
 .SH SYNOPSIS
@@ -13,6 +13,28 @@ needed for driver profiles and LINBO image sidecar hooks.
 The command is run automatically by the Debian package maintainer script. It
 is safe to run repeatedly: an unchanged SSH key is not embedded in linbofs a
 second time.
+.SH NETWORK ACCESS
+On a fresh package installation, the configurator detects the private address
+of the linuxmuster addc host in devices.csv and verifies that it belongs to a
+local interface. It binds Patchless to that exact address and adds it to the
+allowed HTTP hosts. The reference-server address below is an example and is not
+hard-coded. If detection is ambiguous, the listener remains on 127.0.0.1.
+.PP
+The resulting values in
+.I /etc/linbo-patchless/env
+are:
+.PP
+.nf
+PATCHLESS_HOST=10.0.0.14
+PATCHLESS_ALLOW_PLAINTEXT_REMOTE=true
+PATCHLESS_ALLOWED_HOSTS=10.0.0.14
+.fi
+.PP
+Restart the service with
+.B systemctl restart linbo-patchless
+after changing the file. Bind to the concrete internal address rather than
+0.0.0.0. Patchless does not provide user authentication, so firewall or VLAN
+policy must prevent untrusted clients from reaching the port.
 .SH FILES
 .TP
 .I /etc/linbo-patchless/env

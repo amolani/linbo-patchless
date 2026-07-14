@@ -19,6 +19,7 @@ Depends:
  cpio,
  curl,
  dropbear-bin,
+ iproute2,
  innoextract,
  linuxmuster-linbo7 (>= 4.3.33-0),
  nodejs (>= 20),
