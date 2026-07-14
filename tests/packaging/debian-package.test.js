@@ -21,12 +21,18 @@ describe('Debian package', () => {
   test('bundles locked production dependencies without optional native modules', () => {
     const rules = read('debian/rules');
     const builder = read('scripts/build-deb.sh');
+    const workflow = read('.github/workflows/ci.yml');
 
     expect(rules).toContain('npm ci --omit=dev --omit=optional');
     expect(rules).toContain('node_modules');
     expect(rules).toContain('generate-third-party-notices.js');
     expect(rules).toContain('THIRD-PARTY-NOTICES.txt');
     expect(rules).toContain('README.Debian');
+    expect(rules).toContain("-name '.eslintrc.*'");
+    expect(rules).toContain("-name '.npmignore'");
+    expect(rules).toContain('pino-http/scripts/benchmark');
+    expect(workflow).toContain('Package contains npm development metadata rejected by Lintian');
+    expect(workflow).toContain('node_modules/pino-http/scripts/benchmark');
     expect(read('debian/linbo-patchless.docs')).not.toContain('packaging/README.md');
     expect(builder).toContain('mktemp -d /tmp/linbo-patchless-build.');
     expect(builder).toContain('dpkg-buildpackage --build=binary --no-sign');

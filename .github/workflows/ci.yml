@@ -91,6 +91,14 @@ jobs:
             echo 'Architecture-all package contains a native Node module' >&2
             exit 1
           fi
+          if find "$package_root/usr/lib/linbo-patchless/node_modules" -type f \
+            \( -name '.eslintrc' -o -name '.eslintrc.*' -o -name '.npmignore' \) \
+            -print -quit | grep -q .; then
+            echo 'Package contains npm development metadata rejected by Lintian' >&2
+            exit 1
+          fi
+          test ! -e \
+            "$package_root/usr/lib/linbo-patchless/node_modules/pino-http/scripts/benchmark"
           node -e 'require(process.argv[1]); require(process.argv[2])' \
             "$package_root/usr/lib/linbo-patchless/src/index.js" \
             "$package_root/usr/lib/linbo-patchless/node_modules/ssh2"

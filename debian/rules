@@ -18,6 +18,13 @@ override_dh_auto_build:
 	install -d "$(NODE_BUILD_DIR)"
 	cp package.json package-lock.json "$(NODE_BUILD_DIR)/"
 	cd "$(NODE_BUILD_DIR)" && npm ci --omit=dev --omit=optional --no-audit --no-fund
+	# npm tarballs may contain upstream lint/test metadata that is neither loaded
+	# at runtime nor accepted in a Debian binary package. Keep the locked runtime
+	# tree intact while removing only these known development-only artifacts.
+	find "$(NODE_BUILD_DIR)/node_modules" -type f \
+		\( -name '.eslintrc' -o -name '.eslintrc.*' -o -name '.npmignore' \) \
+		-delete
+	rm -f "$(NODE_BUILD_DIR)/node_modules/pino-http/scripts/benchmark"
 	node scripts/generate-third-party-notices.js \
 		"$(NODE_BUILD_DIR)/node_modules" \
 		"$(NODE_BUILD_DIR)/THIRD-PARTY-NOTICES.txt"
