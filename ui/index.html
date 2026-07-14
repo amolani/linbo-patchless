@@ -615,7 +615,7 @@
       <div class="modal-head">
         <div>
           <h3 id="scanModalHeading">Neues Treiberprofil anlegen</h3>
-          <p>Wähle die Hardware bevorzugt aus dem vorhandenen LINBO-Inventar.</p>
+          <p>Wähle ein Hardwaremodell aus dem vorhandenen LINBO-Inventar. Nach der Image-Zuweisung wird das Profil auf allen passenden Clients dieses Images berücksichtigt.</p>
         </div>
         <button class="modal-close" id="scanCloseButton" type="button" aria-label="Dialog schließen">×</button>
       </div>
@@ -627,14 +627,14 @@
               <span class="badge badge-green">Empfohlen</span>
             </div>
             <div class="form-group">
-              <label for="inventoryHost">Erkannter Client</label>
+              <label for="inventoryHost">Erkanntes Hardwaremodell</label>
               <select class="input" id="inventoryHost" disabled>
                 <option value="">Inventar wird geladen …</option>
               </select>
-              <div class="help" id="inventoryHelp">LINBO lädt Hardwaredaten beim ersten Start bzw. nach einem Cache-Neuaufbau selbst zum Server.</div>
+              <div class="help" id="inventoryHelp">Gleiche Hersteller-/Modellkombinationen werden zusammengefasst. Neue Clients benötigen zuerst ein LINBO-Hardwareinventar; alternativ steht unten der Live-Scan bereit.</div>
             </div>
             <div class="actions">
-              <button class="btn btn-primary" id="inventoryCreateButton" type="button" disabled>Profil aus Inventar anlegen</button>
+              <button class="btn btn-primary" id="inventoryCreateButton" type="button" disabled>Profil für Modell anlegen</button>
               <button class="btn btn-quiet btn-sm" id="inventoryRefreshButton" type="button">Inventar neu laden</button>
             </div>
           </section>
@@ -667,6 +667,7 @@
       profiles: [],
       images: [],
       inventories: [],
+      inventoryGroups: [],
       imagesLoaded: false,
       selectedName: null,
       detailRequest: 0,
@@ -1166,6 +1167,41 @@
       return 'vor ' + Math.round(hours / 24) + ' Tagen';
     }
 
+    function groupInventoriesByModel(inventories) {
+      const groups = new Map();
+      for (const entry of inventories) {
+        if (!entry || !entry.hostname) continue;
+        const dmi = entry.dmi || {};
+        const vendor = typeof dmi.vendor === 'string' ? dmi.vendor.trim() : '';
+        const product = typeof dmi.product === 'string' ? dmi.product.trim() : '';
+        if (!vendor || !product) continue;
+
+        const key = vendor + '\u0000' + product;
+        if (!groups.has(key)) groups.set(key, { vendor, product, entries: [] });
+        groups.get(key).entries.push(entry);
+      }
+
+      const age = (entry) => {
+        const value = Number(entry && entry.ageHours);
+        return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+      };
+      const result = Array.from(groups.values());
+      for (const group of result) {
+        group.entries.sort((a, b) => Number(Boolean(a.stale)) - Number(Boolean(b.stale)) || age(a) - age(b));
+        group.representative = group.entries[0];
+      }
+      result.sort((a, b) => {
+        const vendorOrder = a.vendor.localeCompare(b.vendor, 'de');
+        return vendorOrder || a.product.localeCompare(b.product, 'de');
+      });
+      return result;
+    }
+
+    function selectedInventoryGroup() {
+      const hostname = byId('inventoryHost').value;
+      return state.inventoryGroups.find((group) => group.representative && group.representative.hostname === hostname) || null;
+    }
+
     function syncInventoryButton() {
       byId('inventoryCreateButton').disabled = !byId('inventoryHost').value;
     }
@@ -1180,32 +1216,36 @@
       try {
         const inventories = await apiData('/hwinfo/server');
         state.inventories = Array.isArray(inventories) ? inventories : [];
-        const placeholder = makeElement('option', '', state.inventories.length
-          ? 'Client auswählen …'
-          : 'Keine LINBO-Hardwareinventare gefunden');
+        state.inventoryGroups = groupInventoriesByModel(state.inventories);
+        const placeholder = makeElement('option', '', state.inventoryGroups.length
+          ? 'Hardwaremodell auswählen …'
+          : 'Keine Inventare mit vollständigen DMI-Daten gefunden');
         placeholder.value = '';
         const fragment = document.createDocumentFragment();
         fragment.appendChild(placeholder);
-        for (const entry of state.inventories) {
-          if (!entry || !entry.hostname) continue;
-          const dmi = entry.dmi || {};
-          const location = entry.room ? ' · ' + entry.room : '';
-          const hardware = dmi.vendor || dmi.product
-            ? ' · ' + [dmi.vendor, dmi.product].filter(Boolean).join(' ')
-            : ' · DMI fehlt';
-          const stale = entry.stale ? ' · VERALTET' : '';
-          const option = makeElement('option', '', entry.hostname + location + hardware + ' · ' + formatInventoryAge(entry) + stale);
-          option.value = entry.hostname;
-          option.disabled = !dmi.vendor || !dmi.product;
+        for (const group of state.inventoryGroups) {
+          const count = group.entries.length;
+          const rooms = Array.from(new Set(group.entries.map((entry) => entry.room).filter(Boolean))).sort((a, b) => String(a).localeCompare(String(b), 'de'));
+          const roomText = rooms.length ? ' · Räume: ' + rooms.slice(0, 3).join(', ') + (rooms.length > 3 ? ' +' + (rooms.length - 3) : '') : '';
+          const staleCount = group.entries.filter((entry) => entry.stale).length;
+          const stale = staleCount ? ' · ' + staleCount + ' veraltet' : '';
+          const option = makeElement(
+            'option',
+            '',
+            group.vendor + ' · ' + group.product + ' — ' + count + (count === 1 ? ' Inventar' : ' Inventare') + roomText + stale,
+          );
+          option.value = group.representative.hostname;
           fragment.appendChild(option);
         }
         select.replaceChildren(fragment);
-        select.disabled = !state.inventories.length;
-        help.textContent = state.inventories.length
-          ? state.inventories.length + ' Inventare gefunden. Der Zeitstempel zeigt, ob die Erfassung noch aktuell ist.'
-          : 'Noch kein Inventar vorhanden. Starte den Client einmal in LINBO oder nutze den Live-SSH-Fallback.';
+        select.disabled = !state.inventoryGroups.length;
+        const missingDmi = state.inventories.length - state.inventoryGroups.reduce((sum, group) => sum + group.entries.length, 0);
+        help.textContent = state.inventoryGroups.length
+          ? state.inventories.length + ' Inventare ergeben ' + state.inventoryGroups.length + ' Gruppen mit exakt gleichen DMI-Werten. Beim Sync wird der Produktwert als Teilstring geprüft, sodass ein Profil weitere Modellvarianten treffen kann.' + (missingDmi ? ' ' + missingDmi + ' Inventare ohne vollständige DMI-Daten wurden ausgelassen.' : '') + ' Noch nicht inventarisierte Clients erscheinen erst nach erfolgreichem Cache- und Inventaraufbau.'
+          : 'Noch kein vollständiges Inventar vorhanden. Initialisiere die LINBO-Cache-Partition und starte den Client erneut oder nutze den Live-SSH-Fallback.';
       } catch (error) {
         state.inventories = [];
+        state.inventoryGroups = [];
         select.replaceChildren(makeElement('option', '', 'Inventar konnte nicht geladen werden'));
         help.textContent = friendlyError(error);
         reportError('Serverinventar konnte nicht geladen werden', error);
@@ -1213,11 +1253,14 @@
       syncInventoryButton();
     }
 
-    async function finishCreatedProfile(result) {
+    async function finishCreatedProfile(result, inventoryCount = 0) {
       closeScanModal();
       byId('scanIp').value = '';
       const name = result && result.folder ? String(result.folder) : '';
-      showNotice(result && result.created ? 'Profil wurde erstellt: ' + name : 'Profil war bereits vorhanden: ' + name, 'success');
+      const coverage = inventoryCount > 0
+        ? ' ' + inventoryCount + (inventoryCount === 1 ? ' Inventar besitzt exakt diesen DMI-Wert.' : ' Inventare besitzen exakt diesen DMI-Wert.')
+        : '';
+      showNotice((result && result.created ? 'Profil wurde erstellt: ' + name : 'Profil war bereits vorhanden: ' + name) + coverage, 'success');
       log((result && result.created ? 'Profil erstellt: ' : 'Profil bereits vorhanden: ') + name);
       try {
         await fetchProfiles();
@@ -1230,19 +1273,26 @@
     async function createProfileFromInventory() {
       const hostname = byId('inventoryHost').value;
       if (!hostname) return;
-      const inventory = state.inventories.find((entry) => entry.hostname === hostname);
-      if (inventory && inventory.stale && !window.confirm(
-        'Das Inventar von "' + hostname + '" ist veraltet (' + formatInventoryAge(inventory) + '). Trotzdem verwenden?'
+      const group = selectedInventoryGroup();
+      const inventory = group && group.representative
+        ? group.representative
+        : state.inventories.find((entry) => entry.hostname === hostname);
+      if (group && group.entries.every((entry) => entry.stale) && !window.confirm(
+        'Alle Inventare für "' + group.vendor + ' · ' + group.product + '" sind veraltet. Das jüngste stammt ' + formatInventoryAge(inventory) + '. Trotzdem verwenden?'
       )) return;
 
       const button = byId('inventoryCreateButton');
       await withBusy(button, 'Erstelle …', async () => {
-        log('Erstelle Profil aus Serverinventar ' + hostname + ' …');
+        log('Erstelle Modellprofil ' + (group ? group.vendor + ' / ' + group.product : hostname) + ' aus Serverinventar …');
         try {
           const result = await apiData('/create-profile-from-inventory', {
             method: 'POST', body: JSON.stringify({ hostname }),
           });
-          await finishCreatedProfile(result);
+          const unchangedModel = group && result && result.vendor === group.vendor && result.product === group.product;
+          if (group && !unchangedModel) {
+            log('Hinweis: Das Inventar wurde während der Profilerstellung aktualisiert; die vorherige Gruppenzahl ist nicht mehr verlässlich.');
+          }
+          await finishCreatedProfile(result, unchangedModel ? group.entries.length : 0);
         } catch (error) {
           reportError('Profil konnte nicht aus dem Serverinventar erstellt werden', error);
         }

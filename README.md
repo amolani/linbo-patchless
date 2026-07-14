@@ -35,10 +35,13 @@ LINBO-Client -> *_hwinfo.gz auf Server -> Treiberprofil -> Image-Zuweisung
       -> <image>.driverpostsync -> LINBO-Sync -> DMI-Match -> Windows pnputil
 ```
 
-Das Serverinventar wird von LINBO automatisch erzeugt, wenn im Client-Cache
-noch kein `hwinfo.gz` liegt. Deshalb zeigt die Oberfläche Alter und
-„veraltet“-Status an. Live-SSH ist ein bewusster Fallback, nicht mehr der
-Standardweg.
+Das Serverinventar wird von LINBO automatisch erzeugt, wenn im gemounteten
+Client-Cache noch kein `hwinfo.gz` liegt. Eine funktionierende Cache-Partition
+ist dafür Voraussetzung; ein lediglich in linuxmuster angelegter oder nur bis
+zur LINBO-Oberfläche gestarteter Client besitzt noch nicht zwingend ein
+Inventar. Deshalb zeigt die Oberfläche Alter und „veraltet“-Status an. Live-SSH
+ist für neue oder noch nicht initialisierte Clients ein bewusster Fallback,
+nicht der Standardweg.
 
 ## Was „patchless“ konkret bedeutet
 
@@ -234,7 +237,7 @@ Taskstatus muss deshalb beim Testrollout erneut kontrolliert werden.
 
 ### Treiber verwalten
 
-1. „Neues Profil“ wählen und einen vorhandenen LINBO-Inventareintrag auswählen.
+1. „Neues Profil“ wählen und ein aus den LINBO-Inventaren zusammengefasstes Hardwaremodell auswählen.
 2. Treiberpaket hochladen oder entpacken.
 3. `match.conf` prüfen und bei Bedarf mehrere `product`-Zeilen ergänzen.
 4. Das Profil einem Windows-Image zuweisen.
@@ -242,6 +245,23 @@ Taskstatus muss deshalb beim Testrollout erneut kontrolliert werden.
 6. Clientlog unter `/cache/linbo-driverpostsync.log`, persistentes Windows-Log
    unter `C:\ProgramData\LINBO-Patchless\driver-install.log` und den
    Gerätemanager prüfen.
+
+Der dabei intern verwendete Host ist nur eine Hardwareprobe: Sein Hostname wird
+nicht im Profil gespeichert. Patchless übernimmt ausschließlich DMI-Hersteller
+und -Modell. Nach der Zuweisung zu einem LINBO-Image wird das Profil automatisch
+auf beliebig vielen Clients dieses Images mit passender Hardware berücksichtigt.
+Die Oberfläche gruppiert beispielsweise
+87 exakt gleiche DMI-Werte zu einem Eintrag
+`Dell Inc. · Latitude 5520 — 87 Inventare`. Diese Zahl ist eine Orientierung,
+keine feste Zielhostliste: Da `product` beim Sync als Teilstring geprüft wird,
+kann das Profil auch weitere passende Modellvarianten treffen. Jeder Client
+entscheidet anhand seiner eigenen DMI-Daten, ob das Profil passt.
+
+Auch mehrere Modelle desselben Herstellers können ein gemeinsames Treiberprofil
+verwenden, sofern das Paket wirklich für alle Modelle geeignet ist. Dazu werden
+weitere `product`-Zeilen ergänzt; sie sind als ODER-Verknüpfung zu verstehen.
+Raum, linuxmuster-Gruppe und Hostname sind derzeit keine Matching-Kriterien. Ein
+Profil ist außerdem aktuell genau einem LINBO-Image zugeordnet.
 
 Beispiel für `match.conf`:
 

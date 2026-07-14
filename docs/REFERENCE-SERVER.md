@@ -88,6 +88,9 @@ LINBO legt pro Client automatisch
 - Linux-Treiber und Module-Aliases
 
 Die Erfassung wird im Client nur neu erzeugt, wenn `/cache/hwinfo.gz` fehlt.
+Dafür muss die konfigurierte Cache-Partition bereits existieren und unter
+`/cache` eingebunden werden können. Ein neuer Client kann daher LINBO erreichen
+und ein `*_linbo.log` hochladen, ohne dass schon ein `*_hwinfo.gz` entsteht.
 Alter und Stale-Status sind deshalb Bestandteil der API. Raum, Gruppe und IP
 werden optional aus Sophomorix' `devices.csv` ergänzt.
 

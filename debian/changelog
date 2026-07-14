@@ -1,3 +1,10 @@
+linbo-patchless (1.0.4) unstable; urgency=medium
+
+  * Group LINBO inventories by DMI hardware model in the profile workflow so
+    one model profile visibly covers every matching client.
+
+ -- amolani <noreply@github.com>  Tue, 14 Jul 2026 20:48:00 +0200
+
 linbo-patchless (1.0.3) unstable; urgency=medium
 
   * Keep same-origin browser API requests on HTTP for deliberate internal LAN
