@@ -9,8 +9,10 @@ auf dem linuxmuster-Server, werden anhand des Clientmodells ausgewählt und erst
 beim LINBO-Sync in die konkrete Windows-Installation kopiert.
 
 Damit entfällt die manuelle Treiberinstallation pro Gerät und die Pflege eines
-eigenen Golden Images für jedes Hardwaremodell. Ein neues oder aktualisiertes
-Treiberpaket erfordert normalerweise nur:
+eigenen Golden Images für jedes Hardwaremodell. Beliebig viele
+Hardwareprofile können demselben Image zugeordnet werden; jeder Client wählt
+anhand seiner eigenen DMI-Werte. Ein neues oder aktualisiertes Treiberpaket
+erfordert normalerweise nur:
 
 1. Profil bzw. Paket auf dem Server anlegen oder aktualisieren.
 2. Profil dem gewünschten Windows-Image zuweisen.
@@ -51,16 +53,20 @@ kontrollieren.
 1. LINBO stellt sein Hardwareinventar auf dem Server bereit.
 2. Ein Administrator erstellt daraus ein DMI-basiertes Treiberprofil und legt
    signierte INF-Treiber darin ab.
-3. Die Image-Zuweisung erzeugt den nativen `<image>.driverpostsync`-Hook.
-4. Beim Sync mountet LINBO Windows unter `/mnt`, lädt passende Profile zunächst
-   in einen Staging-Cache und aktiviert sie erst nach erfolgreichem Transfer.
-5. Der Hook ersetzt `C:\Drivers\LINBO` und erzeugt dort
+3. Alle Hardwareprofile dürfen demselben Image zugewiesen werden. Jede
+   Zuweisung aktualisiert den gemeinsamen nativen `<image>.driverpostsync`-Hook.
+4. Beim Sync mountet LINBO Windows unter `/mnt` und lädt zunächst ausschließlich
+   die kleinen `match.conf`-Dateien der zugeordneten Profile.
+5. Der Client prüft DMI-Hersteller und Produkt und lädt nur die vollständig
+   passenden Treiberpayloads atomisch in seinen Cache. Nicht passende große
+   Pakete werden nicht übertragen.
+6. Der Hook ersetzt `C:\Drivers\LINBO` und erzeugt dort
    `pnputil-install.cmd`.
-6. Beim nächsten Windows-Start prüft der geschützte Runner Eigentümer und ACLs
+7. Beim nächsten Windows-Start prüft der geschützte Runner Eigentümer und ACLs
    und startet den Batch als `SYSTEM`.
-7. Der Batch führt sinngemäß
+8. Der Batch führt sinngemäß
    `pnputil /add-driver C:\Drivers\LINBO\*.inf /subdirs /install` aus.
-8. Bei Erfolg (`0`), ausstehendem bzw. bereits eingeleitetem Neustart (`3010`
+9. Bei Erfolg (`0`), ausstehendem bzw. bereits eingeleitetem Neustart (`3010`
    bzw. `1641`) oder wenn kein Gerät passt bzw. bereits einen besseren Treiber
    nutzt (`259`), entfernt sich der Batch selbst. Nur bei einem echten,
    unbekannten Fehler bleibt er für den nächsten Start erhalten.
@@ -83,6 +89,8 @@ protokolliert zusätzlich nach `/cache/linbo-driverpostsync.log`.
 - Netzwerk-, Grafik-, Audio-, Chipsatz- und ähnliche Gerätetreiber, sofern
   Windows bereits starten kann
 - mehrere INF-Dateien und Unterverzeichnisse innerhalb eines Pakets
+- ein Golden Image mit vielen DMI-basierten Hardwareprofilen
+- selektiver Transfer nur der zu diesem Client passenden großen Profilordner
 - Aktualisierungen durch Austausch des serverseitigen Profils und erneuten
   Sync, ohne das Bootstrap-Skript erneut auszuführen
 

@@ -5,9 +5,11 @@ Automatische, modellspezifische Windows-Treiberintegration für
 Änderung am LINBO-Kern.
 
 Das Projekt nutzt den nativen `<image>.driverpostsync`-Hook von LINBO. Beim
-Sync lädt der Client nur die dem Image zugeordneten Treiberprofile, gleicht
-Hersteller und Modell mit der lokalen DMI-Information ab und kopiert passende
-Treiber nach `C:\Drivers\LINBO`. Beim nächsten Windows-Start installiert
+Sync lädt der Client zuerst nur die kleinen `match.conf`-Dateien aller dem Image
+zugeordneten Hardwareprofile. Er gleicht Hersteller und Modell mit seiner
+lokalen DMI-Information ab und lädt anschließend ausschließlich die vollständig
+passenden Treiberpakete nach `C:\Drivers\LINBO`. Beliebig viele Hardwareprofile
+können dasselbe Golden Image versorgen. Beim nächsten Windows-Start installiert
 ein einmalig im Golden Image vorbereiteter Scheduled Task alle gefundenen
 INF-Treiber mit `pnputil` als `SYSTEM`.
 
@@ -23,7 +25,7 @@ nicht unter „Packages“ und nicht im Quellcode-ZIP. Sie wird direkt auf dem
 linuxmuster-Server mit APT installiert:
 
 ```bash
-sudo apt install ./linbo-patchless_1.0.7_all.deb
+sudo apt install ./linbo-patchless_1.1.0_all.deb
 systemctl status linbo-patchless --no-pager
 ```
 
@@ -49,7 +51,8 @@ Für den ersten produktiven Durchlauf:
 3. In Patchless „Neues Profil“ wählen und das gewünschte, aus den
    LINBO-Inventaren gruppierte Hardwaremodell auswählen.
 4. Ein Treiberpaket als ZIP, 7z oder EXE hochladen, `match.conf` prüfen und das
-   Profil dem gewünschten Windows-Image zuweisen.
+   Profil dem gewünschten Windows-Image zuweisen. Für weitere Hardwareklassen
+   die Schritte 3 und 4 wiederholen und jeweils dasselbe Image wählen.
 5. Zunächst einen Testclient mit LINBO synchronisieren und Windows starten.
    Der vorbereitete SYSTEM-Task übernimmt passende signierte INF-Treiber
    automatisch mit `pnputil`.
@@ -69,6 +72,7 @@ installiert; Profile und Hostkonfiguration bleiben erhalten.
 - DMI-, PCI- und USB-Erkennung samt Windows-Hardware-IDs
 - optionaler Live-SSH-Scan mit Zielnetz-Allowlist und gepinntem LINBO-Hostkey
 - Treiberprofile mit `match.conf`, Datei-Upload und ZIP-/7z-/EXE-Extraktion
+- mehrere Hardwareprofile pro Image mit DMI-Match vor dem großen Pakettransfer
 - Image-Zuweisung und automatische, atomische `.driverpostsync`-Generierung
 - persistenter SYSTEM-Startup-Task mit protokolliertem, wiederholbarem Installer
 - Bereinigung alter Client-Caches, Treiberziele und alter `RunOnce`-Einträge
@@ -80,8 +84,9 @@ installiert; Profile und Hostkonfiguration bleiben erhalten.
 ## Ablauf
 
 ```text
-LINBO-Client -> *_hwinfo.gz auf Server -> Treiberprofil -> Image-Zuweisung
-      -> <image>.driverpostsync -> LINBO-Sync -> DMI-Match -> Windows pnputil
+LINBO-Client -> *_hwinfo.gz auf Server -> Hardwareprofile -> gemeinsames Image
+      -> <image>.driverpostsync -> match.conf -> DMI-Match
+      -> nur passende Treiber laden -> Windows pnputil
 ```
 
 Das Serverinventar wird von LINBO automatisch erzeugt, wenn im gemounteten
@@ -104,8 +109,8 @@ bindet passende Geräte ein.
 | Phase | Häufigkeit | Aufgabe |
 |---|---|---|
 | Golden Image vorbereiten | einmal pro Windows-Image | Das PowerShell-Skript registriert und schützt den SYSTEM-Startup-Task. Es installiert noch keinen Gerätetreiber. |
-| Profil verwalten | bei neuen oder aktualisierten Treibern | Paket in der Weboberfläche ablegen und einem Image zuweisen. |
-| LINBO-Sync | pro Client/Rollout | DMI-Profil auswählen und Treiber samt Installer nach `C:\Drivers\LINBO` kopieren. |
+| Profil verwalten | bei neuen oder aktualisierten Treibern | Pro Hardwareklasse ein Paket ablegen; mehrere Profile dürfen dasselbe Image verwenden. |
+| LINBO-Sync | pro Client/Rollout | Erst kleine Matchregeln prüfen, dann nur passende Treiber samt Installer nach `C:\Drivers\LINBO` kopieren. |
 | Windows-Start | automatisch | Der vorbereitete Task ruft `pnputil` als `SYSTEM` auf; eine Benutzeranmeldung ist nicht nötig. |
 
 Das funktioniert für normale, zum Gerät und zur Windows-Version passende,
@@ -167,7 +172,7 @@ ausgeführt, sondern mit APT installiert, damit alle Systemabhängigkeiten
 aufgelöst werden:
 
 ```bash
-sudo apt install ./linbo-patchless_1.0.7_all.deb
+sudo apt install ./linbo-patchless_1.1.0_all.deb
 ```
 
 Das Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten und
@@ -299,8 +304,11 @@ Taskstatus muss deshalb beim Testrollout erneut kontrolliert werden.
 2. Treiberpaket hochladen oder entpacken.
 3. `match.conf` prüfen und bei Bedarf mehrere `product`-Zeilen ergänzen.
 4. Das Profil einem Windows-Image zuweisen.
-5. Einen Testclient synchronisieren und anschließend Windows starten.
-6. Clientlog unter `/cache/linbo-driverpostsync.log`, persistentes Windows-Log
+5. Für jede weitere Hardwareklasse ein eigenes Profil anlegen und demselben
+   Image zuweisen. Eine neue Imagekopie ist dafür nicht erforderlich.
+6. Einen Testclient jeder Hardwareklasse synchronisieren und anschließend
+   Windows starten.
+7. Clientlog unter `/cache/linbo-driverpostsync.log`, persistentes Windows-Log
    unter `C:\ProgramData\LINBO-Patchless\driver-install.log` und den
    Gerätemanager prüfen.
 
@@ -330,11 +338,19 @@ keine feste Zielhostliste: Da `product` beim Sync als Teilstring geprüft wird,
 kann das Profil auch weitere passende Modellvarianten treffen. Jeder Client
 entscheidet anhand seiner eigenen DMI-Daten, ob das Profil passt.
 
+Das übliche Schul-Setup ist damit ausdrücklich **ein Golden Image mit mehreren
+Hardwareprofilen**: beispielsweise Lenovo, Dell, HP und Fujitsu zeigen alle auf
+`win11_pro_edu`. Beim Sync werden zunächst nur ihre kleinen Matchdateien
+übertragen. Ein Lenovo-Client lädt danach nur das Lenovo-Payload; die großen
+Dell-, HP- und Fujitsu-Pakete landen weder in seinem vollständigen Profilcache
+noch in Windows.
+
 Auch mehrere Modelle desselben Herstellers können ein gemeinsames Treiberprofil
 verwenden, sofern das Paket wirklich für alle Modelle geeignet ist. Dazu werden
 weitere `product`-Zeilen ergänzt; sie sind als ODER-Verknüpfung zu verstehen.
 Raum, linuxmuster-Gruppe und Hostname sind derzeit keine Matching-Kriterien. Ein
-Profil ist außerdem aktuell genau einem LINBO-Image zugeordnet.
+Profil ist außerdem aktuell genau einem LINBO-Image zugeordnet; umgekehrt kann
+ein Image beliebig viele Profile enthalten.
 
 Beispiel für `match.conf`:
 

@@ -900,6 +900,7 @@ DRIVERPOSTSYNC_PROFILES="${profileList}"
 DRIVERPOSTSYNC_LOG="/tmp/linbo-driverpostsync.log"
 DRIVERPOSTSYNC_RSYNC_LOG="/tmp/linbo-driverpostsync-rsync.$$"
 DRIVERPOSTSYNC_CACHE="/cache/linbo-driverprofiles/$DRIVERPOSTSYNC_IMAGE"
+DRIVERPOSTSYNC_MATCH_CACHE="$DRIVERPOSTSYNC_CACHE/.match"
 DRIVERPOSTSYNC_WINDOWS_ROOT="/mnt"
 DRIVERPOSTSYNC_TARGET="/mnt/Drivers/LINBO"
 DRIVERPOSTSYNC_TASK_FILE="$DRIVERPOSTSYNC_WINDOWS_ROOT/Windows/System32/Tasks/LINBO-Patchless-Driver-Install"
@@ -917,9 +918,23 @@ if [ ! -d "$DRIVERPOSTSYNC_WINDOWS_ROOT/Windows/System32/config" ] &&
     return 0
 fi
 
-mkdir -p "$DRIVERPOSTSYNC_CACHE"
+if ! mkdir -p "$DRIVERPOSTSYNC_CACHE" "$DRIVERPOSTSYNC_MATCH_CACHE"; then
+    echo "Failed to create the driver profile cache." | tee -a "$DRIVERPOSTSYNC_LOG"
+    cp "$DRIVERPOSTSYNC_LOG" "/cache/linbo-driverpostsync.log" 2>/dev/null
+    return 1
+fi
 
-echo "Syncing driver profiles from LINBO server..." | tee -a "$DRIVERPOSTSYNC_LOG"
+# Read client DMI before downloading any large driver payload. Every assigned
+# profile contributes only its tiny match.conf first; the full rsync runs later
+# for matching hardware only.
+SYS_VENDOR=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null | tr -d '\\n\\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+PRODUCT_NAME=$(cat /sys/class/dmi/id/product_name 2>/dev/null | tr -d '\\n\\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+echo "DMI: vendor='$SYS_VENDOR' product='$PRODUCT_NAME'" | tee -a "$DRIVERPOSTSYNC_LOG"
+
+MATCHED_FOLDERS=""
+rm -f "$DRIVERPOSTSYNC_MATCH_CACHE/.staging-"*.conf
+
+echo "Syncing match metadata for image-assigned profiles..." | tee -a "$DRIVERPOSTSYNC_LOG"
 for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
     case "$FOLDER" in
         ""|*[!a-zA-Z0-9._-]*)
@@ -929,85 +944,28 @@ for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
             ;;
     esac
 
-    ACTIVE_PROFILE="$DRIVERPOSTSYNC_CACHE/$FOLDER"
-    STAGING_PROFILE="$DRIVERPOSTSYNC_CACHE/.staging-$FOLDER-$$"
-    PREVIOUS_PROFILE="$DRIVERPOSTSYNC_CACHE/.previous-$FOLDER-$$"
+    ACTIVE_CONF="$DRIVERPOSTSYNC_MATCH_CACHE/$FOLDER.conf"
+    STAGING_CONF="$DRIVERPOSTSYNC_MATCH_CACHE/.staging-$FOLDER-$$.conf"
+    rm -f "$STAGING_CONF"
 
-    # Recover a last-known-good cache if a prior client run was interrupted
-    # between the two atomic renames. Stale staging trees are never consumed.
-    for CRASH_BACKUP in "$DRIVERPOSTSYNC_CACHE/.previous-$FOLDER-"*; do
-        [ -d "$CRASH_BACKUP" ] || continue
-        if [ ! -d "$ACTIVE_PROFILE" ]; then
-            if mv "$CRASH_BACKUP" "$ACTIVE_PROFILE"; then
-                echo "  Recovered last-known-good cache: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
-            else
-                echo "  Failed to recover cached profile: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
-                DRIVERPOSTSYNC_RC=1
-            fi
-        else
-            rm -rf "$CRASH_BACKUP"
-        fi
-    done
-    rm -rf "$DRIVERPOSTSYNC_CACHE/.staging-$FOLDER-"* "$STAGING_PROFILE" "$PREVIOUS_PROFILE"
-
-    if ! mkdir -p "$STAGING_PROFILE"; then
-        echo "  Failed to create staging cache: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
-        DRIVERPOSTSYNC_RC=1
-        continue
-    fi
-
-    if rsync -a --delete --timeout=120 "$LINBOSERVER::linbo/drivers/$FOLDER/" "$STAGING_PROFILE/" > "$DRIVERPOSTSYNC_RSYNC_LOG" 2>&1; then
+    if rsync -a --timeout=120 "$LINBOSERVER::linbo/drivers/$FOLDER/match.conf" "$STAGING_CONF" > "$DRIVERPOSTSYNC_RSYNC_LOG" 2>&1 &&
+       [ -f "$STAGING_CONF" ] && [ -s "$STAGING_CONF" ]; then
         tee -a "$DRIVERPOSTSYNC_LOG" < "$DRIVERPOSTSYNC_RSYNC_LOG"
-        SWAP_OK=1
-        if [ -d "$ACTIVE_PROFILE" ] && ! mv "$ACTIVE_PROFILE" "$PREVIOUS_PROFILE"; then
-            echo "  Failed to stage previous cache: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
-            SWAP_OK=0
-        fi
-        if [ "$SWAP_OK" = "1" ] && mv "$STAGING_PROFILE" "$ACTIVE_PROFILE"; then
-            rm -rf "$PREVIOUS_PROFILE"
-            echo "  Synced profile: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
+        if mv "$STAGING_CONF" "$ACTIVE_CONF"; then
+            echo "  Synced match metadata: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
         else
-            rm -rf "$STAGING_PROFILE"
-            if [ -d "$PREVIOUS_PROFILE" ] && [ ! -d "$ACTIVE_PROFILE" ]; then
-                if ! mv "$PREVIOUS_PROFILE" "$ACTIVE_PROFILE"; then
-                    echo "  Failed to restore last-known-good cache: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
-                fi
-            fi
-            echo "  Failed to activate synced profile: $FOLDER; keeping last-known-good cache" | tee -a "$DRIVERPOSTSYNC_LOG"
+            rm -f "$STAGING_CONF"
+            echo "  Failed to activate match metadata: $FOLDER; using cached metadata when available" | tee -a "$DRIVERPOSTSYNC_LOG"
             DRIVERPOSTSYNC_RC=1
         fi
     else
         tee -a "$DRIVERPOSTSYNC_LOG" < "$DRIVERPOSTSYNC_RSYNC_LOG"
-        rm -rf "$STAGING_PROFILE"
-        echo "  Failed to sync profile: $FOLDER; keeping last-known-good cache" | tee -a "$DRIVERPOSTSYNC_LOG"
+        rm -f "$STAGING_CONF"
+        echo "  Failed to sync match metadata: $FOLDER; using cached metadata when available" | tee -a "$DRIVERPOSTSYNC_LOG"
         DRIVERPOSTSYNC_RC=1
     fi
-done
-rm -f "$DRIVERPOSTSYNC_RSYNC_LOG"
 
-# Drop cached profiles that are no longer assigned to this image.
-for CACHED_DIR in "$DRIVERPOSTSYNC_CACHE"/*; do
-    [ -d "$CACHED_DIR" ] || continue
-    CACHED_NAME=$(basename "$CACHED_DIR")
-    KEEP=0
-    for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
-        [ "$CACHED_NAME" = "$FOLDER" ] && KEEP=1 && break
-    done
-    [ "$KEEP" = "1" ] || rm -rf "$CACHED_DIR"
-done
-
-# Read client DMI
-SYS_VENDOR=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null | tr -d '\\n\\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-PRODUCT_NAME=$(cat /sys/class/dmi/id/product_name 2>/dev/null | tr -d '\\n\\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-echo "DMI: vendor='$SYS_VENDOR' product='$PRODUCT_NAME'" | tee -a "$DRIVERPOSTSYNC_LOG"
-
-MATCHED_FOLDERS=""
-
-# Iterate image-assigned driver profiles only.
-for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
-    PROFILE_DIR="$DRIVERPOSTSYNC_CACHE/$FOLDER"
-    [ -d "$PROFILE_DIR" ] || continue
-    CONF="$PROFILE_DIR/match.conf"
+    CONF="$ACTIVE_CONF"
     [ -f "$CONF" ] || continue
 
     # Parse match.conf — extract vendor and product lines
@@ -1073,7 +1031,90 @@ for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
     IFS="$OLD_IFS"
 done
 
+# Drop cached match files for profiles that are no longer assigned to this
+# image. The full payload cache is pruned against MATCHED_FOLDERS below.
+for CACHED_CONF in "$DRIVERPOSTSYNC_MATCH_CACHE"/*.conf; do
+    [ -f "$CACHED_CONF" ] || continue
+    CACHED_FILE=$(basename "$CACHED_CONF")
+    CACHED_NAME=$(printf '%s\n' "$CACHED_FILE" | sed 's/\\.conf$//')
+    KEEP=0
+    for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
+        [ "$CACHED_NAME" = "$FOLDER" ] && KEEP=1 && break
+    done
+    [ "$KEEP" = "1" ] || rm -f "$CACHED_CONF"
+done
+rm -f "$DRIVERPOSTSYNC_RSYNC_LOG"
+
 echo "Matched folders: $MATCHED_FOLDERS" | tee -a "$DRIVERPOSTSYNC_LOG"
+
+echo "Syncing full payload for matched profiles only..." | tee -a "$DRIVERPOSTSYNC_LOG"
+for FOLDER in $MATCHED_FOLDERS; do
+    ACTIVE_PROFILE="$DRIVERPOSTSYNC_CACHE/$FOLDER"
+    STAGING_PROFILE="$DRIVERPOSTSYNC_CACHE/.staging-$FOLDER-$$"
+    PREVIOUS_PROFILE="$DRIVERPOSTSYNC_CACHE/.previous-$FOLDER-$$"
+
+    # Recover a last-known-good cache if a prior client run was interrupted
+    # between the two atomic renames. Stale staging trees are never consumed.
+    for CRASH_BACKUP in "$DRIVERPOSTSYNC_CACHE/.previous-$FOLDER-"*; do
+        [ -d "$CRASH_BACKUP" ] || continue
+        if [ ! -d "$ACTIVE_PROFILE" ]; then
+            if mv "$CRASH_BACKUP" "$ACTIVE_PROFILE"; then
+                echo "  Recovered last-known-good cache: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
+            else
+                echo "  Failed to recover cached profile: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
+                DRIVERPOSTSYNC_RC=1
+            fi
+        else
+            rm -rf "$CRASH_BACKUP"
+        fi
+    done
+    rm -rf "$DRIVERPOSTSYNC_CACHE/.staging-$FOLDER-"* "$STAGING_PROFILE" "$PREVIOUS_PROFILE"
+
+    if ! mkdir -p "$STAGING_PROFILE"; then
+        echo "  Failed to create staging cache: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
+        DRIVERPOSTSYNC_RC=1
+        continue
+    fi
+
+    if rsync -a --delete --timeout=120 "$LINBOSERVER::linbo/drivers/$FOLDER/" "$STAGING_PROFILE/" > "$DRIVERPOSTSYNC_RSYNC_LOG" 2>&1; then
+        tee -a "$DRIVERPOSTSYNC_LOG" < "$DRIVERPOSTSYNC_RSYNC_LOG"
+        SWAP_OK=1
+        if [ -d "$ACTIVE_PROFILE" ] && ! mv "$ACTIVE_PROFILE" "$PREVIOUS_PROFILE"; then
+            echo "  Failed to stage previous cache: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
+            SWAP_OK=0
+        fi
+        if [ "$SWAP_OK" = "1" ] && mv "$STAGING_PROFILE" "$ACTIVE_PROFILE"; then
+            rm -rf "$PREVIOUS_PROFILE"
+            echo "  Synced matched profile: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
+        else
+            rm -rf "$STAGING_PROFILE"
+            if [ -d "$PREVIOUS_PROFILE" ] && [ ! -d "$ACTIVE_PROFILE" ]; then
+                if ! mv "$PREVIOUS_PROFILE" "$ACTIVE_PROFILE"; then
+                    echo "  Failed to restore last-known-good cache: $FOLDER" | tee -a "$DRIVERPOSTSYNC_LOG"
+                fi
+            fi
+            echo "  Failed to activate synced profile: $FOLDER; keeping last-known-good cache" | tee -a "$DRIVERPOSTSYNC_LOG"
+            DRIVERPOSTSYNC_RC=1
+        fi
+    else
+        tee -a "$DRIVERPOSTSYNC_LOG" < "$DRIVERPOSTSYNC_RSYNC_LOG"
+        rm -rf "$STAGING_PROFILE"
+        echo "  Failed to sync matched profile: $FOLDER; keeping last-known-good cache" | tee -a "$DRIVERPOSTSYNC_LOG"
+        DRIVERPOSTSYNC_RC=1
+    fi
+done
+rm -f "$DRIVERPOSTSYNC_RSYNC_LOG"
+
+# Retain full payloads for this client's current hardware matches only.
+for CACHED_DIR in "$DRIVERPOSTSYNC_CACHE"/*; do
+    [ -d "$CACHED_DIR" ] || continue
+    CACHED_NAME=$(basename "$CACHED_DIR")
+    KEEP=0
+    for FOLDER in $MATCHED_FOLDERS; do
+        [ "$CACHED_NAME" = "$FOLDER" ] && KEEP=1 && break
+    done
+    [ "$KEEP" = "1" ] || rm -rf "$CACHED_DIR"
+done
 
 # Recreate the managed driver target to avoid stale driver files.
 DRIVERPOSTSYNC_INSTALL_READY=1

@@ -43,6 +43,28 @@ function runCommand(command, args, options = {}) {
   });
 }
 
+function profileRsyncScript(profileDir) {
+  return `#!/bin/sh
+SOURCE=""
+for ARG in "$@"; do
+  case "$ARG" in
+    *::linbo/drivers/*) SOURCE="$ARG" ;;
+  esac
+done
+for TARGET do :; done
+case "$SOURCE" in
+  */match.conf)
+    mkdir -p "$(dirname "$TARGET")"
+    /bin/cp "${profileDir}/match.conf" "$TARGET"
+    ;;
+  *)
+    mkdir -p "$TARGET"
+    /bin/cp -a "${profileDir}/." "$TARGET/"
+    ;;
+esac
+`;
+}
+
 // =============================================================================
 // parseMatchConf — pure function
 // =============================================================================
@@ -1579,6 +1601,105 @@ describe('driverpostsync generation', () => {
     expect(content).toContain('explicit [match] and non-empty vendor required');
   });
 
+  test('supports multiple hardware profiles on one image and downloads only the DMI match', async () => {
+    const { setProfileImage } = getModule();
+    const imageDir = path.join(env.linboDir, 'images', 'multi-hardware');
+    const dellDir = path.join(env.driversBase, 'DellProfile');
+    const lenovoDir = path.join(env.driversBase, 'LenovoProfile');
+    fs.mkdirSync(imageDir, { recursive: true });
+    fs.writeFileSync(path.join(imageDir, 'multi-hardware.qcow2'), '');
+    fs.mkdirSync(dellDir, { recursive: true });
+    fs.mkdirSync(lenovoDir, { recursive: true });
+    fs.writeFileSync(path.join(dellDir, 'match.conf'), '[match]\nvendor=Dell Inc.\nproduct=Latitude 5520\n');
+    fs.writeFileSync(path.join(dellDir, 'dell.inf'), 'dell');
+    fs.writeFileSync(path.join(lenovoDir, 'match.conf'), '[match]\nvendor=LENOVO\nproduct=21L4S00P00\n');
+    fs.writeFileSync(path.join(lenovoDir, 'lenovo.inf'), 'lenovo');
+
+    await setProfileImage('LenovoProfile', 'multi-hardware');
+    await setProfileImage('DellProfile', 'multi-hardware');
+
+    const runtimeDir = path.join(env.tmpRoot, 'multi-hardware-runtime');
+    const binDir = path.join(runtimeDir, 'bin');
+    const windowsRoot = path.join(runtimeDir, 'windows-root');
+    const cachePath = path.join(runtimeDir, 'cache');
+    const targetPath = path.join(runtimeDir, 'target');
+    const rsyncCalls = path.join(runtimeDir, 'rsync-calls.log');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(path.join(windowsRoot, 'Windows', 'System32', 'config'), { recursive: true });
+    fs.writeFileSync(
+      path.join(binDir, 'rsync'),
+      `#!/bin/sh
+SOURCE=""
+for ARG in "$@"; do
+  case "$ARG" in *::linbo/drivers/*) SOURCE="$ARG" ;; esac
+done
+for TARGET do :; done
+printf '%s\\n' "$SOURCE" >> "${rsyncCalls}"
+case "$SOURCE" in
+  */DellProfile/match.conf)
+    mkdir -p "$(dirname "$TARGET")"
+    /bin/cp "${dellDir}/match.conf" "$TARGET"
+    ;;
+  */LenovoProfile/match.conf)
+    mkdir -p "$(dirname "$TARGET")"
+    /bin/cp "${lenovoDir}/match.conf" "$TARGET"
+    ;;
+  */DellProfile/)
+    mkdir -p "$TARGET"
+    /bin/cp -a "${dellDir}/." "$TARGET/"
+    ;;
+  */LenovoProfile/)
+    mkdir -p "$TARGET"
+    /bin/cp -a "${lenovoDir}/." "$TARGET/"
+    ;;
+  *) exit 23 ;;
+esac
+`,
+      { mode: 0o755 }
+    );
+    fs.writeFileSync(path.join(binDir, 'linbo_patch_registry'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const generatedHook = fs.readFileSync(
+      path.join(imageDir, 'multi-hardware.driverpostsync'),
+      'utf8'
+    );
+    expect(generatedHook).toContain('DRIVERPOSTSYNC_PROFILES="DellProfile LenovoProfile"');
+    expect(generatedHook.indexOf('Syncing match metadata for image-assigned profiles'))
+      .toBeLessThan(generatedHook.indexOf('Syncing full payload for matched profiles only'));
+
+    const safeHook = generatedHook
+      .replace('DRIVERPOSTSYNC_LOG="/tmp/linbo-driverpostsync.log"', `DRIVERPOSTSYNC_LOG="${path.join(runtimeDir, 'hook.log')}"`)
+      .replace('DRIVERPOSTSYNC_RSYNC_LOG="/tmp/linbo-driverpostsync-rsync.$$"', `DRIVERPOSTSYNC_RSYNC_LOG="${path.join(runtimeDir, 'rsync.log')}"`)
+      .replace('DRIVERPOSTSYNC_CACHE="/cache/linbo-driverprofiles/$DRIVERPOSTSYNC_IMAGE"', `DRIVERPOSTSYNC_CACHE="${cachePath}"`)
+      .replace('DRIVERPOSTSYNC_WINDOWS_ROOT="/mnt"', `DRIVERPOSTSYNC_WINDOWS_ROOT="${windowsRoot}"`)
+      .replace('DRIVERPOSTSYNC_TARGET="/mnt/Drivers/LINBO"', `DRIVERPOSTSYNC_TARGET="${targetPath}"`)
+      .replace('DRIVERPOSTSYNC_REGISTRY_FILE="/tmp/linbo-driver-install.$$.reg"', `DRIVERPOSTSYNC_REGISTRY_FILE="${path.join(runtimeDir, 'registry.reg')}"`)
+      .replace('DRIVERPOSTSYNC_REGISTRY_LOG="/tmp/linbo-driverpostsync-registry.$$"', `DRIVERPOSTSYNC_REGISTRY_LOG="${path.join(runtimeDir, 'registry.log')}"`)
+      .replace(/SYS_VENDOR=.*\n/, 'SYS_VENDOR="LENOVO"\n')
+      .replace(/PRODUCT_NAME=.*\n/, 'PRODUCT_NAME="21L4S00P00"\n');
+    const safeHookPath = path.join(runtimeDir, 'hook.sh');
+    fs.writeFileSync(safeHookPath, safeHook, { mode: 0o755 });
+
+    const { stdout } = await runCommand(
+      'sh',
+      ['-c', '. "$1"; hook_rc=$?; echo "HOOK_RC=$hook_rc"', 'sh', safeHookPath],
+      { encoding: 'utf8', env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` } }
+    );
+
+    expect(stdout).toContain('HOOK_RC=0');
+    expect(fs.existsSync(path.join(targetPath, 'LenovoProfile', 'lenovo.inf'))).toBe(true);
+    expect(fs.existsSync(path.join(targetPath, 'DellProfile', 'dell.inf'))).toBe(false);
+    expect(fs.existsSync(path.join(cachePath, 'LenovoProfile', 'lenovo.inf'))).toBe(true);
+    expect(fs.existsSync(path.join(cachePath, 'DellProfile'))).toBe(false);
+    const calls = fs.readFileSync(rsyncCalls, 'utf8').trim().split('\n');
+    expect(calls).toEqual(expect.arrayContaining([
+      expect.stringMatching(/\/DellProfile\/match\.conf$/),
+      expect.stringMatching(/\/LenovoProfile\/match\.conf$/),
+      expect.stringMatching(/\/LenovoProfile\/$/),
+    ]));
+    expect(calls.some(call => /\/DellProfile\/$/.test(call))).toBe(false);
+  });
+
   test('uses the persistent SYSTEM task and creates a retryable logged installer batch', async () => {
     const { setProfileImage } = getModule();
     const imgDir = path.join(env.linboDir, 'images', 'system-task');
@@ -1611,7 +1732,7 @@ describe('driverpostsync generation', () => {
     );
     fs.writeFileSync(
       path.join(binDir, 'rsync'),
-      `#!/bin/sh\nfor last_arg do :; done\nmkdir -p "$last_arg"\n/bin/cp -a "${profileDir}/." "$last_arg/"\n`,
+      profileRsyncScript(profileDir),
       { mode: 0o755 }
     );
     fs.writeFileSync(
@@ -1721,7 +1842,7 @@ describe('driverpostsync generation', () => {
     fs.writeFileSync(path.join(targetPath, 'pnputil-install.cmd'), 'stale batch');
     fs.writeFileSync(
       path.join(binDir, 'rsync'),
-      `#!/bin/sh\nfor last_arg do :; done\nmkdir -p "$last_arg"\n/bin/cp -a "${profileDir}/." "$last_arg/"\n`,
+      profileRsyncScript(profileDir),
       { mode: 0o755 }
     );
     fs.writeFileSync(
@@ -1829,7 +1950,7 @@ describe('driverpostsync generation', () => {
     fs.mkdirSync(path.join(windowsRoot, 'Windows', 'System32', 'config'), { recursive: true });
     fs.writeFileSync(
       path.join(binDir, 'rsync'),
-      `#!/bin/sh\nfor last_arg do :; done\nmkdir -p "$last_arg"\n/bin/cp -a "${profileDir}/." "$last_arg/"\n`,
+      profileRsyncScript(profileDir),
       { mode: 0o755 }
     );
     fs.writeFileSync(path.join(binDir, 'linbo_patch_registry'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
@@ -1879,7 +2000,7 @@ describe('driverpostsync generation', () => {
     fs.mkdirSync(path.join(windowsRoot, 'Windows', 'System32', 'config'), { recursive: true });
     fs.writeFileSync(
       path.join(binDir, 'rsync'),
-      `#!/bin/sh\nfor last_arg do :; done\nmkdir -p "$last_arg"\n/bin/cp -a "${profileDir}/." "$last_arg/"\n`,
+      profileRsyncScript(profileDir),
       { mode: 0o755 }
     );
     fs.writeFileSync(
@@ -1977,7 +2098,9 @@ describe('driverpostsync generation', () => {
     fs.mkdirSync(binDir, { recursive: true });
     fs.mkdirSync(path.join(windowsRoot, 'Windows', 'System32', 'config'), { recursive: true });
     fs.mkdirSync(path.join(cachePath, 'FailureProfile'), { recursive: true });
-    fs.writeFileSync(path.join(cachePath, 'FailureProfile', 'match.conf'), '[match]\nvendor=LastKnownGood\n');
+    fs.mkdirSync(path.join(cachePath, '.match'), { recursive: true });
+    fs.writeFileSync(path.join(cachePath, '.match', 'FailureProfile.conf'), '[match]\nvendor=*\n');
+    fs.writeFileSync(path.join(cachePath, 'FailureProfile', 'match.conf'), '[match]\nvendor=*\n');
     fs.writeFileSync(path.join(cachePath, 'FailureProfile', 'cached.inf'), 'last-known-good');
     const fakeRsync = path.join(binDir, 'rsync');
     fs.writeFileSync(fakeRsync, '#!/bin/sh\necho "simulated rsync failure" >&2\nexit 23\n', { mode: 0o755 });
@@ -2003,8 +2126,9 @@ describe('driverpostsync generation', () => {
 
     expect(stdout).toContain('HOOK_RC=1');
     expect(fs.readFileSync(logPath, 'utf8')).toContain('simulated rsync failure');
-    expect(fs.readFileSync(logPath, 'utf8')).toContain('Failed to sync profile: FailureProfile');
-    expect(fs.readFileSync(logPath, 'utf8')).not.toContain('Synced profile: FailureProfile');
+    expect(fs.readFileSync(logPath, 'utf8')).toContain('Failed to sync match metadata: FailureProfile');
+    expect(fs.readFileSync(logPath, 'utf8')).toContain('Failed to sync matched profile: FailureProfile');
+    expect(fs.readFileSync(logPath, 'utf8')).not.toContain('Synced matched profile: FailureProfile');
     expect(fs.readFileSync(path.join(cachePath, 'FailureProfile', 'cached.inf'), 'utf8'))
       .toBe('last-known-good');
     expect(fs.readdirSync(cachePath).filter(name => name.startsWith('.staging-'))).toEqual([]);
@@ -2032,7 +2156,7 @@ describe('driverpostsync generation', () => {
     const windowsRoot = path.join(runtimeDir, 'windows-root');
     fs.mkdirSync(binDir, { recursive: true });
     fs.mkdirSync(path.join(windowsRoot, 'Windows', 'System32', 'config'), { recursive: true });
-    fs.writeFileSync(path.join(binDir, 'rsync'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(binDir, 'rsync'), profileRsyncScript(profileDir), { mode: 0o755 });
     fs.writeFileSync(
       path.join(binDir, 'linbo_patch_registry'),
       '#!/bin/sh\necho "simulated registry failure" >&2\nexit 9\n',

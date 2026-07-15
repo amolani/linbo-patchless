@@ -1,3 +1,14 @@
+linbo-patchless (1.1.0) unstable; urgency=medium
+
+  * Make the existing many-hardware-profiles-per-image workflow explicit in
+    the web interface and documentation.
+  * Fetch small match.conf metadata first and transfer only driver payloads
+    matching the current client's DMI data.
+  * Add an end-to-end hook test covering two hardware classes on one image and
+    selective payload download.
+
+ -- amolani <noreply@github.com>  Wed, 15 Jul 2026 09:46:16 +0200
+
 linbo-patchless (1.0.7) unstable; urgency=medium
 
   * Treat documented PnPUtil terminal return codes 259 and 1641 correctly so

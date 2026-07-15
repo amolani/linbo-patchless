@@ -145,7 +145,7 @@
     .btn-danger-outline { border-color: #f1b7bd; background: var(--surface); color: var(--danger); }
     .btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); }
     .btn-sm { min-height: 36px; padding: 0.42rem 0.7rem; font-size: 0.8rem; }
-    .btn:focus-visible, .input:focus-visible, summary:focus-visible, .profile-card:focus-visible {
+    .btn:focus-visible, .input:focus-visible, summary:focus-visible, .profile-card:focus-visible, .image-profile-link:focus-visible {
       outline: 3px solid rgba(37, 99, 235, 0.28);
       outline-offset: 2px;
     }
@@ -223,6 +223,40 @@
     .section-toolbar { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin: 1.5rem 0 0.85rem; }
     .section-toolbar h3 { font-size: 1.05rem; }
     .section-toolbar p { margin-top: 0.18rem; color: var(--muted); font-size: 0.8rem; }
+    .image-profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
+    .image-profile-card {
+      min-width: 0;
+      padding: 1rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow-sm);
+    }
+    .image-profile-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+    .image-profile-head h4 { font-size: 1rem; overflow-wrap: anywhere; }
+    .image-profile-file { margin-top: 0.18rem; color: var(--muted); font-size: 0.74rem; overflow-wrap: anywhere; }
+    .image-profile-list { display: grid; gap: 0.45rem; margin-top: 0.8rem; list-style: none; }
+    .image-profile-link {
+      display: flex;
+      width: 100%;
+      min-width: 0;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.62rem 0.7rem;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      background: var(--surface-soft);
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.18s, background 0.18s;
+    }
+    .image-profile-link:hover { border-color: #afc4e4; background: #f3f7fd; }
+    .image-profile-identity { min-width: 0; }
+    .image-profile-name { display: block; font-size: 0.82rem; font-weight: 750; overflow-wrap: anywhere; }
+    .image-profile-hardware { display: block; margin-top: 0.08rem; color: var(--muted); font-size: 0.72rem; overflow-wrap: anywhere; }
+    .image-profile-empty { margin-top: 0.8rem; padding: 0.7rem; border-radius: 9px; background: var(--surface-soft); color: var(--muted); font-size: 0.78rem; }
     .profiles-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
     .profile-card {
       display: flex;
@@ -356,7 +390,7 @@
       .container { padding: 1.35rem 1rem 2rem; }
       .view-heading { align-items: stretch; flex-direction: column; }
       .view-heading .actions .btn { flex: 1 1 auto; }
-      .profiles-grid { grid-template-columns: 1fr; }
+      .profiles-grid, .image-profile-grid { grid-template-columns: 1fr; }
       .setup-guide { grid-template-columns: auto 1fr; }
       .setup-guide .btn { grid-column: 1 / -1; }
       .section-toolbar { align-items: flex-start; flex-direction: column; }
@@ -420,7 +454,7 @@
         <div>
           <div class="eyebrow">Treiberverwaltung</div>
           <h2 id="profilesHeading">Treiberprofile</h2>
-          <p>Hardware erkennen, passende Treiber ablegen und einem LINBO-Image zuweisen.</p>
+          <p>Ein Golden Image mit beliebig vielen Hardwareprofilen versorgen. Beim Sync wählt jeder Client anhand seiner DMI-Daten automatisch die passenden Treiber.</p>
         </div>
         <div class="actions">
           <button class="btn btn-secondary" id="refreshButton" type="button">Ansicht aktualisieren</button>
@@ -442,12 +476,12 @@
         <div class="metric">
           <span class="metric-label">Noch offen</span>
           <strong class="metric-value" id="profileIncomplete">0</strong>
-          <span class="metric-note">benötigt eine Zuweisung</span>
+          <span class="metric-note">benötigt Treiber oder Image</span>
         </div>
         <div class="metric">
           <span class="metric-label">LINBO-Images</span>
           <strong class="metric-value" id="imageTotal">0</strong>
-          <span class="metric-note">zur Zuweisung verfügbar</span>
+          <span class="metric-note">für Hardwareprofile verfügbar</span>
         </div>
       </div>
 
@@ -460,10 +494,20 @@
         <a class="btn btn-secondary" href="/downloads/Install-LinboPatchlessTask.ps1" download>PowerShell-Skript laden</a>
       </aside>
 
+      <section aria-labelledby="imageProfilesHeading">
+        <div class="section-toolbar">
+          <div>
+            <h3 id="imageProfilesHeading">Images und zugeordnete Hardwareprofile</h3>
+            <p>Mehrere Hardwareprofile dürfen dasselbe Image verwenden. Jeder Client übernimmt beim LINBO-Sync automatisch nur die Profile, die zu Hersteller und Modell passen.</p>
+          </div>
+        </div>
+        <div class="image-profile-grid" id="imageProfiles" aria-live="polite" aria-busy="true"></div>
+      </section>
+
       <div class="section-toolbar">
         <div>
           <h3>Vorhandene Profile</h3>
-          <p>Wähle ein Hardwaremodell aus, um Treiber und Image-Zuweisung zu bearbeiten.</p>
+          <p>Wähle ein Hardwaremodell aus, um Treiber und die Zugehörigkeit zu einem Image zu bearbeiten.</p>
         </div>
       </div>
       <div class="profiles-grid" id="profiles" aria-live="polite"></div>
@@ -577,8 +621,8 @@
             <div class="step-heading">
               <span class="step-number">3</span>
               <div>
-                <h3 id="imageHeading">LINBO-Image zuweisen</h3>
-                <p>Bestimme, mit welchem Windows-Image die Treiber verteilt werden.</p>
+                <h3 id="imageHeading">Zum LINBO-Image hinzufügen</h3>
+                <p>Viele Hardwareprofile dürfen dasselbe Golden Image verwenden; der Client wählt beim Sync automatisch.</p>
               </div>
             </div>
             <div class="step-content">
@@ -586,10 +630,10 @@
                 <div class="form-group">
                   <label for="imageSelect">Verfügbares Image</label>
                   <select class="input" id="imageSelect"></select>
-                  <div class="help" id="imageHelp">Die Zuweisung erzeugt bzw. aktualisiert automatisch das .driverpostsync des Images.</div>
+                  <div class="help" id="imageHelp">Das Profil wird zur Profilmenge des Images hinzugefügt. Patchless aktualisiert automatisch das .driverpostsync des Images.</div>
                 </div>
                 <div class="actions">
-                  <button class="btn btn-primary" id="assignImageButton" type="submit">Image zuweisen</button>
+                  <button class="btn btn-primary" id="assignImageButton" type="submit">Profil zum Image hinzufügen</button>
                 </div>
               </form>
             </div>
@@ -615,10 +659,10 @@
         <aside class="danger-zone">
           <div>
             <h3>Profilverwaltung</h3>
-            <p>Diese Aktionen entfernen Zuweisungen oder das vollständige Profil.</p>
+            <p>Diese Aktionen entfernen das Profil aus seinem Image oder löschen es vollständig.</p>
           </div>
           <div class="actions">
-            <button class="btn btn-danger-outline btn-sm" id="removeImageButton" type="button">Image-Zuweisung entfernen</button>
+            <button class="btn btn-danger-outline btn-sm" id="removeImageButton" type="button">Profil aus Image entfernen</button>
             <button class="btn btn-danger btn-sm" id="deleteProfileButton" type="button">Profil löschen</button>
           </div>
         </aside>
@@ -641,7 +685,7 @@
       <div class="modal-head">
         <div>
           <h3 id="scanModalHeading">Neues Treiberprofil anlegen</h3>
-          <p>Wähle ein Hardwaremodell aus dem vorhandenen LINBO-Inventar. Nach der Image-Zuweisung wird das Profil auf allen passenden Clients dieses Images berücksichtigt.</p>
+          <p>Wähle ein Hardwaremodell aus dem vorhandenen LINBO-Inventar. Ein Image kann viele solcher Profile enthalten; jeder passende Client wählt sein Profil automatisch.</p>
         </div>
         <button class="modal-close" id="scanCloseButton" type="button" aria-label="Dialog schließen">×</button>
       </div>
@@ -999,6 +1043,12 @@
       byId('profiles').replaceChildren(makeElement('div', 'empty', message));
     }
 
+    function setImageProfileMessage(message, busy = false) {
+      const container = byId('imageProfiles');
+      container.setAttribute('aria-busy', busy ? 'true' : 'false');
+      container.replaceChildren(makeElement('div', 'empty', message));
+    }
+
     function addStatusItem(container, label, value) {
       const item = makeElement('div', 'status-item');
       item.append(makeElement('div', 'label', label), makeElement('div', 'value', value));
@@ -1076,9 +1126,131 @@
         : 'Noch nicht vollständig';
     }
 
+    function imageProfileSummaries() {
+      const summaries = new Map();
+
+      for (const image of state.images) {
+        const name = String(image && image.name || '');
+        if (!name) continue;
+        summaries.set(name, {
+          name,
+          filename: image && image.filename ? String(image.filename) : '',
+          available: true,
+          profiles: [],
+        });
+      }
+
+      for (const profile of state.profiles) {
+        const imageName = profile && profile.image ? String(profile.image) : '';
+        if (!imageName) continue;
+        if (!summaries.has(imageName)) {
+          summaries.set(imageName, {
+            name: imageName,
+            filename: '',
+            available: false,
+            profiles: [],
+          });
+        }
+        summaries.get(imageName).profiles.push(profile);
+      }
+
+      const result = Array.from(summaries.values());
+      for (const summary of result) {
+        summary.profiles.sort((left, right) => profileName(left).localeCompare(profileName(right), 'de'));
+      }
+      return result.sort((left, right) => left.name.localeCompare(right.name, 'de'));
+    }
+
+    function renderImageProfiles() {
+      const container = byId('imageProfiles');
+      const summaries = imageProfileSummaries();
+      container.setAttribute('aria-busy', 'false');
+
+      if (!summaries.length) {
+        setImageProfileMessage(
+          state.imagesLoaded
+            ? 'Keine LINBO-Images gefunden.'
+            : 'LINBO-Images und Zuordnungen werden geladen …',
+          !state.imagesLoaded,
+        );
+        return;
+      }
+
+      const fragment = document.createDocumentFragment();
+      summaries.forEach((summary, index) => {
+        const count = summary.profiles.length;
+        const card = makeElement('article', 'image-profile-card');
+        const headingId = 'imageProfileHeading-' + index;
+        card.setAttribute('aria-labelledby', headingId);
+
+        const head = makeElement('div', 'image-profile-head');
+        const identity = document.createElement('div');
+        const heading = makeElement('h4', '', summary.name);
+        heading.id = headingId;
+        identity.append(
+          heading,
+          makeElement(
+            'div',
+            'image-profile-file',
+            summary.available
+              ? (summary.filename || 'LINBO-Image verfügbar')
+              : 'Zugewiesen, Image derzeit nicht gefunden',
+          ),
+        );
+        head.append(
+          identity,
+          makeElement(
+            'span',
+            count ? 'badge badge-blue' : 'badge badge-gray',
+            count + ' ' + (count === 1 ? 'Hardwareprofil' : 'Hardwareprofile'),
+          ),
+        );
+        card.appendChild(head);
+
+        if (!count) {
+          card.appendChild(makeElement(
+            'p',
+            'image-profile-empty',
+            'Noch kein Hardwareprofil zugeordnet.',
+          ));
+        } else {
+          const list = makeElement('ul', 'image-profile-list');
+          for (const profile of summary.profiles) {
+            const name = profileName(profile);
+            if (!name) continue;
+            const hardware = [profile.vendor, profile.product].filter(Boolean).join(' · ') || 'Hardware nicht angegeben';
+            const item = document.createElement('li');
+            const button = makeElement('button', 'image-profile-link');
+            button.type = 'button';
+            button.setAttribute('aria-label', 'Hardwareprofil ' + name + ' bearbeiten: ' + hardware);
+            button.addEventListener('click', () => openProfile(name));
+            const profileIdentity = makeElement('span', 'image-profile-identity');
+            profileIdentity.append(
+              makeElement('span', 'image-profile-name', name),
+              makeElement('span', 'image-profile-hardware', hardware),
+            );
+            button.append(
+              profileIdentity,
+              makeElement(
+                'span',
+                profile.hasDrivers ? 'badge badge-green' : 'badge badge-warning',
+                profile.hasDrivers ? 'Treiber bereit' : 'Treiber fehlen',
+              ),
+            );
+            item.appendChild(button);
+            list.appendChild(item);
+          }
+          card.appendChild(list);
+        }
+        fragment.appendChild(card);
+      });
+      container.replaceChildren(fragment);
+    }
+
     function renderProfiles() {
       const container = byId('profiles');
       updateOverviewMetrics();
+      renderImageProfiles();
       if (!state.profiles.length) {
         setProfileMessage('Noch keine Profile vorhanden. Lege ein Profil aus dem LINBO-Inventar an, um zu starten.');
         return;
@@ -1176,6 +1348,7 @@
       state.images = Array.isArray(images) ? images.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'de')) : [];
       state.imagesLoaded = true;
       updateOverviewMetrics();
+      renderImageProfiles();
       const selected = state.profiles.find((profile) => profileName(profile) === state.selectedName);
       renderImageSelect(selected && selected.image ? String(selected.image) : '');
       return state.images;
@@ -1561,10 +1734,10 @@
       const profile = state.profiles.find((entry) => profileName(entry) === name);
       const current = profile && profile.image ? String(profile.image) : '';
       if (current === image) {
-        showNotice('Dieses Image ist dem Profil bereits zugewiesen.', 'info');
+        showNotice('Dieses Profil gehört bereits zum Image "' + image + '".', 'info');
         return;
       }
-      if (current && !window.confirm('Image-Zuweisung von "' + current + '" auf "' + image + '" ändern?')) return;
+      if (current && !window.confirm('Profil aus Image "' + current + '" entfernen und zu "' + image + '" hinzufügen?')) return;
       const button = byId('assignImageButton');
       await withBusy(button, 'Weise zu …', async () => {
         try {
@@ -1572,16 +1745,16 @@
             method: 'PUT', body: JSON.stringify({ image }),
           });
         } catch (error) {
-          reportError('Image konnte nicht zugewiesen werden', error);
+          reportError('Profil konnte nicht zum Image hinzugefügt werden', error);
           return;
         }
-        showNotice('Image "' + image + '" wurde dem Profil zugewiesen.', 'success');
-        log('Image zugewiesen: ' + name + ' → ' + image);
+        showNotice('Profil "' + name + '" wurde zum Image "' + image + '" hinzugefügt.', 'success');
+        log('Profil zum Image hinzugefügt: ' + name + ' → ' + image);
         try {
           await fetchProfiles();
           if (state.selectedName === name) await loadProfileDetails(name);
         } catch (error) {
-          reportError('Image wurde zugewiesen, aber die Profilübersicht konnte nicht aktualisiert werden', error);
+          reportError('Profil wurde hinzugefügt, aber die Übersicht konnte nicht aktualisiert werden', error);
         }
       });
       syncImageButtons();
@@ -1592,22 +1765,22 @@
       const profile = state.profiles.find((entry) => profileName(entry) === name);
       const current = profile && profile.image ? String(profile.image) : '';
       if (!name || !current) return;
-      if (!window.confirm('Zuweisung zu Image "' + current + '" entfernen?')) return;
+      if (!window.confirm('Profil "' + name + '" aus Image "' + current + '" entfernen?')) return;
       const button = byId('removeImageButton');
       await withBusy(button, 'Entferne …', async () => {
         try {
           await apiData('/profiles/' + encodeURIComponent(name) + '/image', { method: 'DELETE' });
         } catch (error) {
-          reportError('Image-Zuweisung konnte nicht entfernt werden', error);
+          reportError('Profil konnte nicht aus dem Image entfernt werden', error);
           return;
         }
-        showNotice('Image-Zuweisung wurde entfernt.', 'success');
-        log('Image-Zuweisung entfernt: ' + name + ' ← ' + current);
+        showNotice('Profil wurde aus Image "' + current + '" entfernt.', 'success');
+        log('Profil aus Image entfernt: ' + name + ' ← ' + current);
         try {
           await fetchProfiles();
           if (state.selectedName === name) await loadProfileDetails(name);
         } catch (error) {
-          reportError('Zuweisung wurde entfernt, aber die Profilübersicht konnte nicht aktualisiert werden', error);
+          reportError('Profil wurde entfernt, aber die Übersicht konnte nicht aktualisiert werden', error);
         }
       });
       syncImageButtons();
@@ -1888,6 +2061,7 @@
     async function init() {
       bindEvents();
       setProfileMessage('Profile werden geladen …');
+      setImageProfileMessage('LINBO-Images und Zuordnungen werden geladen …', true);
       renderImageSelect('');
       await loadStatus();
       await refreshAll();
