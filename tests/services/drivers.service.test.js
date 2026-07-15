@@ -111,10 +111,38 @@ describe('parseMatchConf', () => {
     expect(result.products).toEqual([]);
   });
 
-  test('handles lines without = sign', () => {
+  test('reports lines without = as malformed match entries', () => {
     const { parseMatchConf } = getModule();
     const result = parseMatchConf('[match]\njust a line\nvendor = Works\n');
     expect(result.vendor).toBe('Works');
+    expect(result.malformedEntries).toEqual(['just a line']);
+  });
+
+  test('reports unsupported keys inside [match]', () => {
+    const { parseMatchConf } = getModule();
+    const result = parseMatchConf('[match]\nvendor = Dell\nprodcut = Latitude\n');
+    expect(result.vendor).toBe('Dell');
+    expect(result.unsupportedKeys).toEqual(['prodcut']);
+  });
+
+  test('reports duplicate vendor entries while retaining the last parsed value', () => {
+    const { parseMatchConf } = getModule();
+    const result = parseMatchConf('[match]\nvendor = Dell\nvendor = LENOVO\n');
+    expect(result.vendor).toBe('LENOVO');
+    expect(result.duplicateVendor).toBe(true);
+  });
+
+  test('accepts hash and semicolon comment lines', () => {
+    const { parseMatchConf } = getModule();
+    const result = parseMatchConf(
+      '[match]\n# generated profile\n; administrator note\nvendor = Dell\nproduct = Latitude\n'
+    );
+    expect(result).toMatchObject({
+      vendor: 'Dell',
+      products: ['Latitude'],
+      unsupportedKeys: [],
+      malformedEntries: [],
+    });
   });
 
   test('handles case-insensitive section name', () => {
@@ -502,6 +530,36 @@ describe('updateMatchConf', () => {
     expect(fs.readFileSync(path.join(profileDir, 'match.conf'), 'utf8')).toBe(original);
   });
 
+  test.each([
+    ['prodcut', '[match]\nvendor=Dell\nprodcut=Latitude 5520\n'],
+    ['serial', '[match]\nvendor=Dell\nproduct=Latitude 5520\nserial=ABC123\n'],
+    ['products', '[MATCH]\nVENDOR=Dell\nPRODUCTS=Latitude 5520\n'],
+  ])('rejects unknown key %s inside [match] and preserves the active config', async (_key, content) => {
+    const { updateMatchConf } = getModule();
+    const profileDir = path.join(env.driversBase, 'UnknownMatchKey');
+    fs.mkdirSync(profileDir, { recursive: true });
+    const original = '[match]\nvendor=Safe Vendor\nproduct=Safe Model\n';
+    fs.writeFileSync(path.join(profileDir, 'match.conf'), original);
+
+    await expect(updateMatchConf('UnknownMatchKey', content))
+      .rejects.toMatchObject({ statusCode: 400 });
+    expect(fs.readFileSync(path.join(profileDir, 'match.conf'), 'utf8')).toBe(original);
+  });
+
+  test('rejects duplicate vendor entries and preserves the active config', async () => {
+    const { updateMatchConf } = getModule();
+    const profileDir = path.join(env.driversBase, 'DuplicateVendor');
+    fs.mkdirSync(profileDir, { recursive: true });
+    const original = '[match]\nvendor=Safe Vendor\nproduct=Safe Model\n';
+    fs.writeFileSync(path.join(profileDir, 'match.conf'), original);
+
+    await expect(updateMatchConf(
+      'DuplicateVendor',
+      '[match]\nvendor=Bad|Value\nvendor=LENOVO\nproduct=21L4S00P00\n'
+    )).rejects.toMatchObject({ statusCode: 400 });
+    expect(fs.readFileSync(path.join(profileDir, 'match.conf'), 'utf8')).toBe(original);
+  });
+
   test('accepts uppercase keys and an explicit wildcard', async () => {
     const { updateMatchConf } = getModule();
     const profileDir = path.join(env.driversBase, 'ExplicitWildcard');
@@ -516,15 +574,16 @@ describe('updateMatchConf', () => {
     expect(result.products).toEqual(['*']);
   });
 
-  test('rejects newlines in product values', async () => {
+  test('rejects malformed non-assignment lines inside [match] and preserves the active config', async () => {
     const { updateMatchConf } = getModule();
     const profileDir = path.join(env.driversBase, 'NewlineTest');
     fs.mkdirSync(profileDir, { recursive: true });
-    fs.writeFileSync(path.join(profileDir, 'match.conf'), '[match]\nvendor=Safe\n');
+    const original = '[match]\nvendor=Safe\n';
+    fs.writeFileSync(path.join(profileDir, 'match.conf'), original);
 
-    // Newline in the product value itself (not as line separator)
     await expect(updateMatchConf('NewlineTest', '[match]\nvendor=Dell\nproduct=Model\necho pwned\n'))
-      .resolves.toBeDefined(); // "echo pwned" is parsed as a separate key, not part of product — safe
+      .rejects.toMatchObject({ statusCode: 400 });
+    expect(fs.readFileSync(path.join(profileDir, 'match.conf'), 'utf8')).toBe(original);
   });
 
   test('accepts legitimate hardware names', async () => {
@@ -1597,8 +1656,12 @@ describe('driverpostsync generation', () => {
     expect(content).toContain('Non-Windows target detected; driver integration skipped.');
     expect(content).toContain('FOUND_MATCH_SECTION=0');
     expect(content).toContain('FOUND_VENDOR=0');
+    expect(content).toContain('INVALID_MATCH_ENTRY=0');
+    expect(content).toContain('if [ "$FOUND_VENDOR" = "1" ]; then');
     expect(content).toContain("tr '[:upper:]' '[:lower:]'");
-    expect(content).toContain('explicit [match] and non-empty vendor required');
+    expect(content).toContain(
+      'only vendor/product entries, explicit [match], and non-empty vendor are allowed'
+    );
   });
 
   test('supports multiple hardware profiles on one image and downloads only the DMI match', async () => {
@@ -1698,6 +1761,112 @@ esac
       expect.stringMatching(/\/LenovoProfile\/$/),
     ]));
     expect(calls.some(call => /\/DellProfile\/$/.test(call))).toBe(false);
+  });
+
+  test.each([
+    [
+      'an unknown key',
+      '[match]\nvendor=LENOVO\nprodcut=21L4S00P00\n',
+    ],
+    [
+      'a value rejected by the API',
+      '[match]\nvendor=LENOVO\nproduct=Wrong Model|21L4S00P00\n',
+    ],
+    [
+      'duplicate vendor entries',
+      '[match]\nvendor=Dell\nvendor=LENOVO\nproduct=21L4S00P00\n',
+    ],
+  ])('fails closed when a manually modified match.conf contains %s', async (_case, modifiedConfig) => {
+    const { setProfileImage } = getModule();
+    const imageDir = path.join(env.linboDir, 'images', 'strict-match');
+    const profileDir = path.join(env.driversBase, 'TypoProfile');
+    fs.mkdirSync(imageDir, { recursive: true });
+    fs.writeFileSync(path.join(imageDir, 'strict-match.qcow2'), '');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(profileDir, 'match.conf'),
+      '[match]\nvendor=LENOVO\nproduct=21L4S00P00\n'
+    );
+    fs.writeFileSync(path.join(profileDir, 'driver.inf'), 'must-not-download');
+
+    await setProfileImage('TypoProfile', 'strict-match');
+
+    // Simulate an administrator bypassing the API and introducing a typo on
+    // disk after the hook was generated. Without strict client-side parsing,
+    // this becomes a broad vendor-only match.
+    fs.writeFileSync(
+      path.join(profileDir, 'match.conf'),
+      modifiedConfig
+    );
+
+    const runtimeDir = path.join(env.tmpRoot, 'strict-match-runtime');
+    const binDir = path.join(runtimeDir, 'bin');
+    const windowsRoot = path.join(runtimeDir, 'windows-root');
+    const cachePath = path.join(runtimeDir, 'cache');
+    const targetPath = path.join(runtimeDir, 'target');
+    const logPath = path.join(runtimeDir, 'hook.log');
+    const rsyncCalls = path.join(runtimeDir, 'rsync-calls.log');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(path.join(windowsRoot, 'Windows', 'System32', 'config'), { recursive: true });
+    fs.writeFileSync(
+      path.join(binDir, 'rsync'),
+      `#!/bin/sh
+SOURCE=""
+for ARG in "$@"; do
+  case "$ARG" in *::linbo/drivers/*) SOURCE="$ARG" ;; esac
+done
+for TARGET do :; done
+printf '%s\\n' "$SOURCE" >> "${rsyncCalls}"
+case "$SOURCE" in
+  */TypoProfile/match.conf)
+    mkdir -p "$(dirname "$TARGET")"
+    /bin/cp "${profileDir}/match.conf" "$TARGET"
+    ;;
+  */TypoProfile/)
+    mkdir -p "$TARGET"
+    /bin/cp -a "${profileDir}/." "$TARGET/"
+    ;;
+  *) exit 23 ;;
+esac
+`,
+      { mode: 0o755 }
+    );
+    fs.writeFileSync(path.join(binDir, 'linbo_patch_registry'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const generatedHook = fs.readFileSync(
+      path.join(imageDir, 'strict-match.driverpostsync'),
+      'utf8'
+    );
+    const safeHook = generatedHook
+      .replace('DRIVERPOSTSYNC_LOG="/tmp/linbo-driverpostsync.log"', `DRIVERPOSTSYNC_LOG="${logPath}"`)
+      .replace('DRIVERPOSTSYNC_RSYNC_LOG="/tmp/linbo-driverpostsync-rsync.$$"', `DRIVERPOSTSYNC_RSYNC_LOG="${path.join(runtimeDir, 'rsync.log')}"`)
+      .replace('DRIVERPOSTSYNC_CACHE="/cache/linbo-driverprofiles/$DRIVERPOSTSYNC_IMAGE"', `DRIVERPOSTSYNC_CACHE="${cachePath}"`)
+      .replace('DRIVERPOSTSYNC_WINDOWS_ROOT="/mnt"', `DRIVERPOSTSYNC_WINDOWS_ROOT="${windowsRoot}"`)
+      .replace('DRIVERPOSTSYNC_TARGET="/mnt/Drivers/LINBO"', `DRIVERPOSTSYNC_TARGET="${targetPath}"`)
+      .replace('DRIVERPOSTSYNC_REGISTRY_FILE="/tmp/linbo-driver-install.$$.reg"', `DRIVERPOSTSYNC_REGISTRY_FILE="${path.join(runtimeDir, 'registry.reg')}"`)
+      .replace('DRIVERPOSTSYNC_REGISTRY_LOG="/tmp/linbo-driverpostsync-registry.$$"', `DRIVERPOSTSYNC_REGISTRY_LOG="${path.join(runtimeDir, 'registry.log')}"`)
+      .replace(/SYS_VENDOR=.*\n/, 'SYS_VENDOR="LENOVO"\n')
+      .replace(/PRODUCT_NAME=.*\n/, 'PRODUCT_NAME="21L4S00P00"\n');
+    const safeHookPath = path.join(runtimeDir, 'hook.sh');
+    fs.writeFileSync(safeHookPath, safeHook, { mode: 0o755 });
+
+    const { stdout } = await runCommand(
+      'sh',
+      ['-c', '. "$1"; hook_rc=$?; echo "HOOK_RC=$hook_rc"', 'sh', safeHookPath],
+      { encoding: 'utf8', env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` } }
+    );
+
+    expect(stdout).toContain('HOOK_RC=1');
+    expect(fs.readFileSync(logPath, 'utf8')).toMatch(/invalid match\.conf/i);
+    expect(fs.existsSync(path.join(cachePath, 'TypoProfile'))).toBe(false);
+    expect(fs.existsSync(path.join(targetPath, 'TypoProfile', 'driver.inf'))).toBe(false);
+    expect(fs.existsSync(path.join(targetPath, 'pnputil-install.cmd'))).toBe(false);
+
+    const calls = fs.readFileSync(rsyncCalls, 'utf8').trim().split('\n');
+    expect(calls).toEqual(expect.arrayContaining([
+      expect.stringMatching(/\/TypoProfile\/match\.conf$/),
+    ]));
+    expect(calls.some(call => /\/TypoProfile\/$/.test(call))).toBe(false);
   });
 
   test('uses the persistent SYSTEM task and creates a retryable logged installer batch', async () => {
@@ -1977,6 +2146,74 @@ esac
 
     expect(stdout).toContain('HOOK_RC=0');
     expect(fs.existsSync(path.join(targetPath, 'WildcardProduct', 'driver.inf'))).toBe(false);
+  });
+
+  test('product wildcard matches from a non-empty working directory without glob expansion', async () => {
+    const { setProfileImage } = getModule();
+    const imgDir = path.join(env.linboDir, 'images', 'product-wildcard');
+    const profileDir = path.join(env.driversBase, 'AllLenovoProducts');
+    fs.mkdirSync(imgDir, { recursive: true });
+    fs.writeFileSync(path.join(imgDir, 'product-wildcard.qcow2'), '');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(profileDir, 'match.conf'),
+      '[match]\n; keep standard INI comments compatible\nvendor = LENOVO\nproduct = *\n'
+    );
+    fs.writeFileSync(path.join(profileDir, 'driver.inf'), 'must-copy');
+    await setProfileImage('AllLenovoProducts', 'product-wildcard');
+
+    const runtimeDir = path.join(env.tmpRoot, 'product-wildcard-runtime');
+    const nonEmptyCwd = path.join(runtimeDir, 'non-empty-cwd');
+    const binDir = path.join(runtimeDir, 'bin');
+    const cachePath = path.join(runtimeDir, 'cache');
+    const targetPath = path.join(runtimeDir, 'target');
+    const windowsRoot = path.join(runtimeDir, 'windows-root');
+    const logPath = path.join(runtimeDir, 'hook.log');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(nonEmptyCwd, { recursive: true });
+    fs.writeFileSync(path.join(nonEmptyCwd, 'glob-target-one'), '');
+    fs.writeFileSync(path.join(nonEmptyCwd, 'glob-target-two'), '');
+    fs.mkdirSync(path.join(windowsRoot, 'Windows', 'System32', 'config'), { recursive: true });
+    fs.writeFileSync(
+      path.join(binDir, 'rsync'),
+      profileRsyncScript(profileDir),
+      { mode: 0o755 }
+    );
+    fs.writeFileSync(path.join(binDir, 'linbo_patch_registry'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const generatedHook = fs.readFileSync(
+      path.join(imgDir, 'product-wildcard.driverpostsync'),
+      'utf8'
+    );
+    const safeHook = generatedHook
+      .replace('DRIVERPOSTSYNC_LOG="/tmp/linbo-driverpostsync.log"', `DRIVERPOSTSYNC_LOG="${logPath}"`)
+      .replace('DRIVERPOSTSYNC_RSYNC_LOG="/tmp/linbo-driverpostsync-rsync.$$"', `DRIVERPOSTSYNC_RSYNC_LOG="${path.join(runtimeDir, 'rsync.log')}"`)
+      .replace('DRIVERPOSTSYNC_CACHE="/cache/linbo-driverprofiles/$DRIVERPOSTSYNC_IMAGE"', `DRIVERPOSTSYNC_CACHE="${cachePath}"`)
+      .replace('DRIVERPOSTSYNC_WINDOWS_ROOT="/mnt"', `DRIVERPOSTSYNC_WINDOWS_ROOT="${windowsRoot}"`)
+      .replace('DRIVERPOSTSYNC_TARGET="/mnt/Drivers/LINBO"', `DRIVERPOSTSYNC_TARGET="${targetPath}"`)
+      .replace('DRIVERPOSTSYNC_REGISTRY_FILE="/tmp/linbo-driver-install.$$.reg"', `DRIVERPOSTSYNC_REGISTRY_FILE="${path.join(runtimeDir, 'registry.reg')}"`)
+      .replace('DRIVERPOSTSYNC_REGISTRY_LOG="/tmp/linbo-driverpostsync-registry.$$"', `DRIVERPOSTSYNC_REGISTRY_LOG="${path.join(runtimeDir, 'registry.log')}"`)
+      .replace(/SYS_VENDOR=.*\n/, 'SYS_VENDOR="LENOVO"\n')
+      .replace(/PRODUCT_NAME=.*\n/, 'PRODUCT_NAME="Any Lenovo Model"\n');
+    const safeHookPath = path.join(runtimeDir, 'hook.sh');
+    fs.writeFileSync(safeHookPath, safeHook, { mode: 0o755 });
+
+    const { stdout } = await runCommand(
+      'sh',
+      ['-c', '. "$1"; hook_rc=$?; echo "HOOK_RC=$hook_rc"', 'sh', safeHookPath],
+      {
+        cwd: nonEmptyCwd,
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+      }
+    );
+
+    expect(stdout).toContain('HOOK_RC=0');
+    expect(fs.readFileSync(logPath, 'utf8')).toContain('wildcard product');
+    expect(fs.readFileSync(
+      path.join(targetPath, 'AllLenovoProducts', 'driver.inf'),
+      'utf8'
+    )).toBe('must-copy');
   });
 
   test('propagates a driver payload copy failure into the hook status', async () => {

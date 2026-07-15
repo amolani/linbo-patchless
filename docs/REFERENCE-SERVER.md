@@ -1,8 +1,9 @@
 # Referenzprüfung: linuxmuster/LINBO 7.4.5
 
-Stand: 14. Juli 2026. Die Prüfung erfolgte ausschließlich lesend auf einem
-frisch installierten Referenzserver; es wurden keine Dateien, Pakete oder
-Dienste verändert.
+Stand: 15. Juli 2026. Die Plattform- und Hookprüfung begann lesend auf einem
+frisch installierten Referenzserver. Anschließend wurden Paketinstallation,
+Profilzuweisung, LINBO-Sync und der Windows-Treiberlauf auf demselben
+Referenzaufbau praktisch geprüft.
 
 ## System
 
@@ -29,6 +30,11 @@ verwendet den zweiten, stabilen Pfad:
 
 Der Hook läuft nach Restore und Mount des Zielsystems unter `/mnt`, aber vor
 Bootloader-Erzeugung und Unmount.
+
+Bei mehreren dem Image zugeordneten Hardwareprofilen lädt der Hook zunächst
+nur deren einzelne `match.conf`-Dateien. Erst nach dem lokalen DMI-Abgleich
+werden die vollständigen Payloads der passenden Profile synchronisiert. Große
+nicht passende Profilordner werden daher nicht auf jeden Client übertragen.
 
 Als Ziel wird ausschließlich ein vollständiges `<image>.qcow2` akzeptiert.
 `qdiff` ist nur ein Delta zum Basisimage und ein ISO wird nicht als gemountete
@@ -93,6 +99,27 @@ Dafür muss die konfigurierte Cache-Partition bereits existieren und unter
 und ein `*_linbo.log` hochladen, ohne dass schon ein `*_hwinfo.gz` entsteht.
 Alter und Stale-Status sind deshalb Bestandteil der API. Raum, Gruppe und IP
 werden optional aus Sophomorix' `devices.csv` ergänzt.
+
+## Bestätigter Windows-End-to-End-Ablauf
+
+Mit linuxmuster/LINBO 7.4.5, dem Image `win11_pro_edu` und einem Windows-Client
+vom Modell `LENOVO 21L4S00P00` wurde der vollständige Ablauf bestätigt:
+
+- LINBO „Sync + Start“ wählte über DMI das zugeordnete Hardwareprofil und
+  übertrug dessen Payload.
+- Der im Golden Image vorbereitete Startup-Task führte den Installer als
+  `SYSTEM` aus.
+- PnPUtil meldete 156 Treiberpakete, davon wurden 143 dem Driver Store
+  hinzugefügt; passende Geräte wurden unmittelbar gebunden.
+- Der einmalige Batch entfernte sich nach dem terminal erfolgreichen Lauf.
+- Nach dem von Windows angeforderten Neustart blieb der permanente Task
+  erhalten, fand keinen neuen Batch und endete mit `LastTaskResult : 0`, ohne
+  PnPUtil erneut auszuführen.
+
+Ein späterer normaler Windows-Neustart wiederholt die Treiberinstallation
+damit nicht. Ein neuer LINBO-Sync stellt den einmaligen Batch dagegen bewusst
+erneut bereit, etwa nachdem ein serverseitiges Treiberprofil aktualisiert
+wurde.
 
 ## Client-SSH
 

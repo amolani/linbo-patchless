@@ -310,21 +310,32 @@ async function assertProfileExists(profileName) {
  * Parse an INI-style match.conf content.
  * Looks for [match] section, extracts vendor and product lines.
  * @param {string} content - Raw match.conf content
- * @returns {{ vendor: string, products: string[] }}
+ * @returns {{
+ *   vendor: string,
+ *   products: string[],
+ *   hasMatchSection: boolean,
+ *   hasVendor: boolean,
+ *   duplicateVendor: boolean,
+ *   unsupportedKeys: string[],
+ *   malformedEntries: string[]
+ * }}
  */
 function parseMatchConf(content) {
   const lines = content.split('\n');
   let inMatch = false;
   let hasMatchSection = false;
   let hasVendor = false;
+  let vendorCount = 0;
   let vendor = '';
   const products = [];
+  const unsupportedKeys = [];
+  const malformedEntries = [];
 
   for (const line of lines) {
     const trimmed = line.trim();
 
     // Skip comments and empty lines
-    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    if (trimmed === '' || trimmed.startsWith('#') || trimmed.startsWith(';')) continue;
 
     // Section detection
     if (trimmed.startsWith('[')) {
@@ -337,20 +348,34 @@ function parseMatchConf(content) {
 
     // Parse key = value
     const eqIdx = trimmed.indexOf('=');
-    if (eqIdx === -1) continue;
+    if (eqIdx === -1) {
+      malformedEntries.push(trimmed);
+      continue;
+    }
 
     const key = trimmed.substring(0, eqIdx).trim().toLowerCase();
     const value = trimmed.substring(eqIdx + 1).trim();
 
     if (key === 'vendor') {
       hasVendor = true;
+      vendorCount += 1;
       vendor = value;
     } else if (key === 'product') {
       products.push(value);
+    } else {
+      unsupportedKeys.push(key || '(empty key)');
     }
   }
 
-  return { vendor, products, hasMatchSection, hasVendor };
+  return {
+    vendor,
+    products,
+    hasMatchSection,
+    hasVendor,
+    duplicateVendor: vendorCount > 1,
+    unsupportedKeys,
+    malformedEntries,
+  };
 }
 
 function dmiProfileNames(vendor, product) {
@@ -974,26 +999,49 @@ for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
     IN_MATCH=0
     FOUND_MATCH_SECTION=0
     FOUND_VENDOR=0
+    INVALID_MATCH_ENTRY=0
     while IFS= read -r line || [ -n "$line" ]; do
         line=$(printf '%s\n' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         case "$line" in
-            \\#*|"") continue ;;
+            \\#*|\\;*|"") continue ;;
             \\[[mM][aA][tT][cC][hH]\\]) IN_MATCH=1; FOUND_MATCH_SECTION=1; continue ;;
             \\[*) IN_MATCH=0; continue ;;
         esac
         [ "$IN_MATCH" = "0" ] && continue
 
-        key=$(printf '%s\n' "$line" | sed 's/[[:space:]]*=.*//' | tr -d ' ' | tr '[:upper:]' '[:lower:]')
-        value=$(printf '%s\n' "$line" | sed 's/[^=]*=[[:space:]]*//;s/[[:space:]]*$//')
+        case "$line" in
+            *=*) ;;
+            *) INVALID_MATCH_ENTRY=1; continue ;;
+        esac
+
+        key=$(printf '%s\n' "$line" | sed 's/[[:space:]]*=.*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+        value=$(printf '%s\n' "$line" | sed 's/^[^=]*=[[:space:]]*//;s/[[:space:]]*$//')
+
+        # Keep the client-side parser as strict as the API. A whole-field
+        # wildcard is allowed, otherwise values must use the same conservative
+        # ASCII character set as validateMatchValue().
+        case "$value" in
+            ""|"*") ;;
+            *[!a-zA-Z0-9\\ .,\\(\\)/_+#-]*) INVALID_MATCH_ENTRY=1; continue ;;
+        esac
 
         case "$key" in
-            vendor) CONF_VENDOR="$value"; FOUND_VENDOR=1 ;;
+            vendor)
+                if [ "$FOUND_VENDOR" = "1" ]; then
+                    INVALID_MATCH_ENTRY=1
+                    continue
+                fi
+                CONF_VENDOR="$value"
+                FOUND_VENDOR=1
+                ;;
             product) CONF_PRODUCTS="$CONF_PRODUCTS|$value" ;;
+            *) INVALID_MATCH_ENTRY=1 ;;
         esac
     done < "$CONF"
 
-    if [ "$FOUND_MATCH_SECTION" != "1" ] || [ "$FOUND_VENDOR" != "1" ] || [ -z "$CONF_VENDOR" ]; then
-        echo "  $FOLDER: invalid match.conf (explicit [match] and non-empty vendor required), skipping" | tee -a "$DRIVERPOSTSYNC_LOG"
+    if [ "$FOUND_MATCH_SECTION" != "1" ] || [ "$FOUND_VENDOR" != "1" ] ||
+       [ -z "$CONF_VENDOR" ] || [ "$INVALID_MATCH_ENTRY" != "0" ]; then
+        echo "  $FOLDER: invalid match.conf (only vendor/product entries, explicit [match], and non-empty vendor are allowed), skipping" | tee -a "$DRIVERPOSTSYNC_LOG"
         DRIVERPOSTSYNC_RC=1
         continue
     fi
@@ -1011,9 +1059,21 @@ for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
         continue
     fi
 
-    OLD_IFS="$IFS"
-    IFS="|"
-    for pat in $CONF_PRODUCTS; do
+    # Parse the internal delimiter explicitly. An unquoted "for pat in
+    # $CONF_PRODUCTS" would also apply pathname expansion, so product = *
+    # could accidentally expand to filenames in the current directory.
+    PRODUCTS_LEFT=\${CONF_PRODUCTS#|}
+    while [ -n "$PRODUCTS_LEFT" ]; do
+        case "$PRODUCTS_LEFT" in
+            *"|"*)
+                pat=\${PRODUCTS_LEFT%%|*}
+                PRODUCTS_LEFT=\${PRODUCTS_LEFT#*|}
+                ;;
+            *)
+                pat=$PRODUCTS_LEFT
+                PRODUCTS_LEFT=""
+                ;;
+        esac
         [ -z "$pat" ] && continue
         if [ "$pat" = "*" ]; then
             echo "  $FOLDER: vendor criteria matched, wildcard product" | tee -a "$DRIVERPOSTSYNC_LOG"
@@ -1028,7 +1088,6 @@ for FOLDER in $DRIVERPOSTSYNC_PROFILES; do
                 ;;
         esac
     done
-    IFS="$OLD_IFS"
 done
 
 # Drop cached match files for profiles that are no longer assigned to this
@@ -1586,6 +1645,26 @@ async function updateMatchConf(folderName, content) {
 
   if (!parsed.hasMatchSection) {
     const err = new Error('match.conf must contain an explicit [match] section');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (parsed.unsupportedKeys.length > 0) {
+    const keys = [...new Set(parsed.unsupportedKeys)].join(', ');
+    const err = new Error(
+      `Unsupported key(s) in match.conf [match]: ${keys}; only vendor and product are allowed`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+  if (parsed.malformedEntries.length > 0) {
+    const err = new Error(
+      'Malformed match.conf entry in [match]; every non-comment entry must use key = value'
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+  if (parsed.duplicateVendor) {
+    const err = new Error('match.conf must contain exactly one vendor entry');
     err.statusCode = 400;
     throw err;
   }

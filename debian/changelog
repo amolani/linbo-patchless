@@ -1,3 +1,16 @@
+linbo-patchless (1.1.1) unstable; urgency=medium
+
+  * Reject unknown, malformed, or duplicate vendor entries in match.conf
+    instead of silently broadening an ambiguous hardware rule.
+  * Make the generated client hook fail closed for manually modified invalid
+    match files before downloading any full driver payload.
+  * Evaluate product wildcards without shell pathname expansion and keep both
+    hash and semicolon INI comments compatible.
+  * Document the completed LINBO-to-Windows end-to-end rollout and the exact
+    Sync + Start, reboot, logging, and task verification workflow.
+
+ -- amolani <noreply@github.com>  Wed, 15 Jul 2026 10:48:29 +0200
+
 linbo-patchless (1.1.0) unstable; urgency=medium
 
   * Make the existing many-hardware-profiles-per-image workflow explicit in

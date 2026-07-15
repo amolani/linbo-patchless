@@ -16,7 +16,9 @@ erfordert normalerweise nur:
 
 1. Profil bzw. Paket auf dem Server anlegen oder aktualisieren.
 2. Profil dem gewünschten Windows-Image zuweisen.
-3. Testclient synchronisieren und Windows starten.
+3. Auf einem Testclient in LINBO „Sync + Start“ ausführen.
+4. Treiberlog und Gerätemanager prüfen und einen von Windows angeforderten
+   Neustart durchführen.
 
 ## Warum Windows einmal vorbereitet werden muss
 
@@ -78,6 +80,12 @@ erneut bereit und erzeugt damit auch einen neuen einmaligen Batch. PnPUtil ist
 dabei idempotent; Code `259` beendet diesen Durchlauf sauber, wenn kein Gerät
 passt oder bereits ein besserer bzw. neuerer Treiber aktiv ist.
 
+Die Matchregeln werden geschlossen ausgewertet. Im Abschnitt `[match]` sind
+nur `vendor` und `product` zulässig; unbekannte oder vertippte Schlüssel, ein
+fehlender Abschnitt oder ein leerer bzw. mehrfacher Hersteller machen das Profil ungültig.
+Der Client überspringt ein solches Profil, statt eine möglicherweise zu breite
+Treiberzuordnung anzunehmen. Kommentarzeilen mit `#` oder `;` bleiben erlaubt.
+
 Die Diagnose bleibt über Neustarts hinweg unter
 `C:\ProgramData\LINBO-Patchless\driver-install.log` erhalten. Der LINBO-Teil
 protokolliert zusätzlich nach `/cache/linbo-driverpostsync.log`.
@@ -119,6 +127,13 @@ installiert wird.
   unbeaufsichtigter Pfad.
 
 ## Prüfung vor dem Rollout
+
+Der Ablauf wurde auf linuxmuster/LINBO 7.4.5 mit einem Windows-Client
+`LENOVO 21L4S00P00` vollständig bestätigt. Nach „Sync + Start“ lief die
+Installation als `SYSTEM`; `pnputil` erkannte 156 Pakete und fügte 143 hinzu.
+Der einmalige Batch wurde entfernt. Nach dem angeforderten Neustart beendete
+sich der weiterhin vorhandene Startup-Task ohne erneuten `pnputil`-Lauf mit
+`LastTaskResult : 0`.
 
 Im vorbereiteten Golden Image:
 

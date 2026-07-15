@@ -25,7 +25,7 @@ nicht unter „Packages“ und nicht im Quellcode-ZIP. Sie wird direkt auf dem
 linuxmuster-Server mit APT installiert:
 
 ```bash
-sudo apt install ./linbo-patchless_1.1.0_all.deb
+sudo apt install ./linbo-patchless_1.1.1_all.deb
 systemctl status linbo-patchless --no-pager
 ```
 
@@ -53,12 +53,16 @@ Für den ersten produktiven Durchlauf:
 4. Ein Treiberpaket als ZIP, 7z oder EXE hochladen, `match.conf` prüfen und das
    Profil dem gewünschten Windows-Image zuweisen. Für weitere Hardwareklassen
    die Schritte 3 und 4 wiederholen und jeweils dasselbe Image wählen.
-5. Zunächst einen Testclient mit LINBO synchronisieren und Windows starten.
-   Der vorbereitete SYSTEM-Task übernimmt passende signierte INF-Treiber
-   automatisch mit `pnputil`.
+5. Auf einem Testclient in LINBO **„Sync + Start“** ausführen. Beim Sync werden
+   zuerst nur die kleinen Matchregeln und danach ausschließlich das passende
+   Treiberpaket übertragen. Der vorbereitete SYSTEM-Task übernimmt passende
+   signierte INF-Treiber beim Windows-Start automatisch mit `pnputil`.
 6. Das Ergebnis im Windows-Gerätemanager und in
    `C:\ProgramData\LINBO-Patchless\driver-install.log` prüfen. Der LINBO-Teil
-   protokolliert zusätzlich nach `/cache/linbo-driverpostsync.log`.
+   protokolliert zusätzlich nach `/cache/linbo-driverpostsync.log`. Fordert
+   Windows einen Neustart an, diesen einmal durchführen. Danach sollte
+   `Get-ScheduledTaskInfo -TaskName LINBO-Patchless-Driver-Install` für den
+   letzten Tasklauf `LastTaskResult : 0` melden.
 
 Spätere Treiberpakete werden nur noch in der Weboberfläche aktualisiert. Das
 PowerShell-Skript muss nicht für jeden Client oder jedes Paket erneut laufen.
@@ -134,10 +138,13 @@ beschreibt [docs/WINDOWS-DRIVER-FLOW.md](docs/WINDOWS-DRIVER-FLOW.md).
 
 Ältere LINBO-Versionen gelten bis zur realen Testmatrix als experimentell. Die
 Host-Konfiguration warnt entsprechend, statt diese Kombination still als geprüft
-auszugeben. Auch für 7.4.5 steht der vollständige End-to-End-Nachweis mit
-echtem Windows-Start, NTFS-ACLs und `pnputil` noch aus. Ubuntu 22.04/24.04
-werden derzeit nicht angeboten, weil ihre Standardpakete keine hinreichend
-neue 7-Zip-Version bereitstellen.
+auszugeben. Der vollständige End-to-End-Ablauf ist auf
+linuxmuster/LINBO 7.4.5 mit einem Windows-Testclient vom Modell
+`LENOVO 21L4S00P00` bestätigt: „Sync + Start“, Ausführung als `SYSTEM`,
+Treiberübernahme mit `pnputil`, Entfernen des einmaligen Batches und ein
+abschließender Tasklauf mit `LastTaskResult : 0`. Ubuntu 22.04/24.04 werden
+derzeit nicht angeboten, weil ihre Standardpakete keine hinreichend neue
+7-Zip-Version bereitstellen.
 
 [linuxmuster.net 7.3 basiert offiziell auf Ubuntu 24.04 und LINBO
 4.3](https://docs.linuxmuster.net/de/latest/about/what-is-new.html). Der
@@ -151,8 +158,9 @@ benötigt deshalb einen gepflegten Paketweg für neuere Abhängigkeiten und eine
 realen End-to-End-Test; nur die Betriebssystemprüfung zu entfernen wäre keine
 saubere Unterstützung.
 
-Der reale Pfad und Hook-Ablauf wurden read-only gegen einen frischen
-linuxmuster-/LINBO-7.4.5-Server auf Ubuntu 26.04 geprüft. Verwendet wird:
+Der reale Pfad und Hook-Ablauf wurden zunächst auf einem frischen
+linuxmuster-/LINBO-7.4.5-Server auf Ubuntu 26.04 geprüft und anschließend im
+oben beschriebenen Windows-End-to-End-Rollout bestätigt. Verwendet wird:
 
 ```text
 /srv/linbo/images/<image>/<image>.driverpostsync
@@ -172,7 +180,7 @@ ausgeführt, sondern mit APT installiert, damit alle Systemabhängigkeiten
 aufgelöst werden:
 
 ```bash
-sudo apt install ./linbo-patchless_1.1.0_all.deb
+sudo apt install ./linbo-patchless_1.1.1_all.deb
 ```
 
 Das Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten und
@@ -306,11 +314,12 @@ Taskstatus muss deshalb beim Testrollout erneut kontrolliert werden.
 4. Das Profil einem Windows-Image zuweisen.
 5. Für jede weitere Hardwareklasse ein eigenes Profil anlegen und demselben
    Image zuweisen. Eine neue Imagekopie ist dafür nicht erforderlich.
-6. Einen Testclient jeder Hardwareklasse synchronisieren und anschließend
-   Windows starten.
+6. Auf einem Testclient jeder Hardwareklasse in LINBO **„Sync + Start“**
+   ausführen.
 7. Clientlog unter `/cache/linbo-driverpostsync.log`, persistentes Windows-Log
    unter `C:\ProgramData\LINBO-Patchless\driver-install.log` und den
-   Gerätemanager prüfen.
+   Gerätemanager prüfen. Einen von Windows angeforderten Neustart durchführen
+   und danach `LastTaskResult` kontrollieren.
 
 Beim Archivupload zeigt die Oberfläche den echten Übertragungsfortschritt mit
 Prozent, Datenmenge, Geschwindigkeit und Restzeitschätzung. Sobald alle Bytes
@@ -361,13 +370,15 @@ product = Latitude 5520
 product = Latitude 5530
 ```
 
-`vendor` ist verpflichtend und wird einschließlich Groß-/Kleinschreibung exakt
+`vendor` ist genau einmal verpflichtend und wird einschließlich Groß-/Kleinschreibung exakt
 verglichen; nur `vendor = *` trifft alle Hersteller. Fehlt eine `product`-Zeile
 oder lautet sie `product = *`, trifft das Profil alle Produkte des gewählten
 Herstellers. Andere `product`-Werte werden einschließlich
 Groß-/Kleinschreibung als Teilstring des DMI-Produktnamens verglichen. Ein
-fehlender `[match]`-Abschnitt, ein vertippter Schlüssel oder ein leerer Vendor
-wird abgelehnt bzw. auf dem Client sicher übersprungen.
+fehlender `[match]`-Abschnitt, ein vertippter oder unbekannter Schlüssel oder
+ein leerer bzw. mehrfacher Vendor wird abgelehnt und das Profil auf dem Client geschlossen
+übersprungen. Innerhalb von `[match]` sind ausschließlich `vendor` und
+`product` zulässig; Kommentarzeilen dürfen mit `#` oder `;` beginnen.
 
 ## Wichtige API-Endpunkte
 
