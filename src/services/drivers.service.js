@@ -1137,11 +1137,17 @@ if [ "$INF_COUNT" -gt 0 ]; then
        printf '"%%SystemRoot%%\\\\System32\\\\pnputil.exe" /add-driver C:\\\\Drivers\\\\LINBO\\\\*.inf /subdirs /install >>"%%LINBO_LOG%%" 2>&1\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf 'set "LINBO_RC=%%ERRORLEVEL%%"\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf 'if "%%LINBO_RC%%"=="0" goto success\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
+       printf 'if "%%LINBO_RC%%"=="259" goto no_action\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
+       printf 'if "%%LINBO_RC%%"=="1641" goto success\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf 'if "%%LINBO_RC%%"=="3010" goto success\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf '>>"%%LINBO_LOG%%" echo [%%DATE%% %%TIME%%] pnputil failed with exit code %%LINBO_RC%%; installer retained for retry.\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf 'exit /b %%LINBO_RC%%\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
+       printf ':no_action\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
+       printf '>>"%%LINBO_LOG%%" echo [%%DATE%% %%TIME%%] pnputil completed with exit code 259: no matching device or a better/newer driver is already active.\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
+       printf 'goto cleanup\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf ':success\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf '>>"%%LINBO_LOG%%" echo [%%DATE%% %%TIME%%] Driver installation succeeded with exit code %%LINBO_RC%%.\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
+       printf ':cleanup\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf 'del "%%~f0" >>"%%LINBO_LOG%%" 2>&1\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf 'if exist "%%~f0" exit /b 1\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd" &&
        printf 'exit /b 0\\r\\n' >> "$DRIVERPOSTSYNC_TARGET/pnputil-install.cmd"; then

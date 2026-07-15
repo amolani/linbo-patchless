@@ -1564,7 +1564,10 @@ describe('driverpostsync generation', () => {
     expect(content).toContain('persistent SYSTEM startup task ready');
     expect(content).toContain('administrator logon required');
     expect(content).toContain('pnputil failed with exit code %%LINBO_RC%%; installer retained for retry');
+    expect(content).toContain('if "%%LINBO_RC%%"=="259" goto no_action');
+    expect(content).toContain('if "%%LINBO_RC%%"=="1641" goto success');
     expect(content).toContain('if "%%LINBO_RC%%"=="3010" goto success');
+    expect(content).toContain('no matching device or a better/newer driver is already active');
     expect(content).toContain('%%ProgramData%%\\\\LINBO-Patchless');
     expect(content).toContain('> "$DRIVERPOSTSYNC_REGISTRY_LOG" 2>&1');
     expect(content).not.toMatch(/^linbo_patch_registry[^\n]*\|\s*tee/m);
@@ -1645,10 +1648,18 @@ describe('driverpostsync generation', () => {
     const batch = fs.readFileSync(path.join(targetPath, 'pnputil-install.cmd'), 'utf8');
     expect(batch).toContain('set "LINBO_LOG_DIR=%ProgramData%\\LINBO-Patchless"\r\n');
     expect(batch).toContain('pnputil.exe" /add-driver C:\\Drivers\\LINBO\\*.inf /subdirs /install');
+    expect(batch).toContain('if "%LINBO_RC%"=="259" goto no_action');
+    expect(batch).toContain('if "%LINBO_RC%"=="1641" goto success');
     expect(batch).toContain('if "%LINBO_RC%"=="3010" goto success');
+    expect(batch).toContain(':no_action\r\n');
+    expect(batch).toContain('no matching device or a better/newer driver is already active');
+    expect(batch).toContain('goto cleanup\r\n');
+    expect(batch).toContain(':cleanup\r\n');
     expect(batch).toContain('installer retained for retry');
-    expect(batch.indexOf('exit /b %LINBO_RC%')).toBeLessThan(batch.indexOf(':success'));
-    expect(batch.indexOf(':success')).toBeLessThan(batch.indexOf('del "%~f0"'));
+    expect(batch.indexOf('exit /b %LINBO_RC%')).toBeLessThan(batch.indexOf(':no_action'));
+    expect(batch.indexOf(':no_action')).toBeLessThan(batch.indexOf(':success'));
+    expect(batch.indexOf(':success')).toBeLessThan(batch.indexOf(':cleanup'));
+    expect(batch.indexOf(':cleanup')).toBeLessThan(batch.indexOf('del "%~f0"'));
 
     // An orphan task file is not sufficient proof of a verified task.
     const markerPath = path.join(windowsRoot, 'ProgramData', 'LINBO-Patchless', 'startup-task-ready');

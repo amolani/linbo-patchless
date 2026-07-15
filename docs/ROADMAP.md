@@ -12,7 +12,8 @@ Implementierungsaufwand.
 2. **End-to-End-Testmatrix:** Testimage auf LINBO 4.3.x, 7.3.x und 7.4.x;
    anschließend echter Windows-Start mit signierten Netzwerk-, Storage- und
    Chipsatztreibern. Dabei TaskCache-Registrierung, SYSTEM-Principal,
-   `C:\Drivers`-ACL, pnputil-Rückgabecode 0/3010 sowie Retry und persistentes Log
+   `C:\Drivers`-ACL, pnputil-Rückgabecodes 0/259/1641/3010 sowie Retry und
+   persistentes Log
    auf realem NTFS prüfen.
 3. **Produktiver HTTPS-Pfad:** Die vorhandene nginx-Vorlage mit realem
    Zertifikat, Firewall und optionalem SSO auf einem Schulserver testen und als

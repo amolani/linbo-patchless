@@ -1,3 +1,12 @@
+linbo-patchless (1.0.7) unstable; urgency=medium
+
+  * Treat documented PnPUtil terminal return codes 259 and 1641 correctly so
+    an already suitable driver set does not trigger endless startup retries.
+  * Document when a normal Windows reboot skips driver installation and when
+    a new LINBO sync deliberately stages one fresh idempotent pass.
+
+ -- amolani <noreply@github.com>  Wed, 15 Jul 2026 08:13:00 +0200
+
 linbo-patchless (1.0.6) unstable; urgency=medium
 
   * Move Firefox reliably from 100 percent upload into visible server-side

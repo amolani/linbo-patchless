@@ -23,7 +23,7 @@ nicht unter „Packages“ und nicht im Quellcode-ZIP. Sie wird direkt auf dem
 linuxmuster-Server mit APT installiert:
 
 ```bash
-sudo apt install ./linbo-patchless_1.0.6_all.deb
+sudo apt install ./linbo-patchless_1.0.7_all.deb
 systemctl status linbo-patchless --no-pager
 ```
 
@@ -167,7 +167,7 @@ ausgeführt, sondern mit APT installiert, damit alle Systemabhängigkeiten
 aufgelöst werden:
 
 ```bash
-sudo apt install ./linbo-patchless_1.0.6_all.deb
+sudo apt install ./linbo-patchless_1.0.7_all.deb
 ```
 
 Das Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten und
@@ -276,6 +276,14 @@ die jeweils mitgelieferten INF-Dateien. Das Bootstrap-Skript muss nur erneut
 ausgeführt werden, wenn der Task entfernt, beschädigt oder durch eine neuere
 Projektversion bewusst aktualisiert wurde; es ist idempotent und kann zur
 Reparatur erneut laufen.
+
+Nach einem abgeschlossenen Treiberlauf löscht sich der einmalige Installer.
+Der permanente Task prüft bei späteren normalen Windows-Starts nur kurz, ob ein
+neuer Installer bereitliegt, und beendet sich ansonsten ohne erneuten
+`pnputil`-Lauf. Ein neuer LINBO-Sync stellt das Paket erneut bereit; auch der
+offizielle PnPUtil-Code `259` (kein passendes Gerät oder bereits besserer bzw.
+neuerer Treiber aktiv) gilt dabei als terminaler, nicht erneut zu versuchender
+Zustand.
 
 Der LINBO-Hook vertraut nur auf die Kombination aus registrierter Taskdatei und
 exaktem Projektmarker. Fehlt eines davon, bleibt aus Kompatibilitätsgründen ein

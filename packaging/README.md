@@ -40,7 +40,7 @@ can order upgrades correctly.
 ## Install or upgrade
 
 ```bash
-sudo apt install ./dist/linbo-patchless_1.0.6_all.deb
+sudo apt install ./dist/linbo-patchless_1.0.7_all.deb
 ```
 
 APT installs the declared runtime dependencies. The package configurator then:

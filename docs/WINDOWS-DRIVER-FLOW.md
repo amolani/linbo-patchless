@@ -60,8 +60,17 @@ kontrollieren.
    und startet den Batch als `SYSTEM`.
 7. Der Batch führt sinngemäß
    `pnputil /add-driver C:\Drivers\LINBO\*.inf /subdirs /install` aus.
-8. Bei Erfolg (Rückgabecode `0` oder `3010`) entfernt sich der Batch selbst.
-   Bei einem Fehler bleibt er für den nächsten Start erhalten.
+8. Bei Erfolg (`0`), ausstehendem bzw. bereits eingeleitetem Neustart (`3010`
+   bzw. `1641`) oder wenn kein Gerät passt bzw. bereits einen besseren Treiber
+   nutzt (`259`), entfernt sich der Batch selbst. Nur bei einem echten,
+   unbekannten Fehler bleibt er für den nächsten Start erhalten.
+
+Ein normaler weiterer Windows-Neustart startet den permanenten Task zwar kurz,
+aber ohne Batch endet dessen Runner sofort und `pnputil` wird nicht erneut
+ausgeführt. Ein erneuter LINBO-Sync stellt das zugewiesene Treiberpaket bewusst
+erneut bereit und erzeugt damit auch einen neuen einmaligen Batch. PnPUtil ist
+dabei idempotent; Code `259` beendet diesen Durchlauf sauber, wenn kein Gerät
+passt oder bereits ein besserer bzw. neuerer Treiber aktiv ist.
 
 Die Diagnose bleibt über Neustarts hinweg unter
 `C:\ProgramData\LINBO-Patchless\driver-install.log` erhalten. Der LINBO-Teil
