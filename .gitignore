@@ -4,6 +4,9 @@ node_modules/
 *.log
 coverage/
 dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
 debian/.debhelper/
 debian/.node-build/
 debian/linbo-patchless/
