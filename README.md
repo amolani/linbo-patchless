@@ -132,6 +132,29 @@ und Datenflussdiagrammen, dem rein serverseitigen Betriebsablauf sowie einer
 konkreten Repository- und PR-Karte für das Upstreaming steht in
 [docs/TECHNICAL-ARCHITECTURE.md](docs/TECHNICAL-ARCHITECTURE.md).
 
+## Native Upstream-Portierung
+
+Der experimentelle Integrationsstand lässt die getestete
+Node-/Debian-Implementierung als Referenz unverändert und enthält zusätzlich
+einen Python-Overlay unter [`native/`](native/README.md). Dessen Verzeichnisbaum
+spiegelt bereits die Zielpfade von `linuxmuster-tools` und `linuxmuster-api`.
+Die Fach- und Dateisystemlogik liegt dabei in `linuxmuster-tools`; FastAPI
+übernimmt nur JWT, Rollenprüfung, Pydantic-Modelle und HTTP-Statuscodes. So kann
+die Portierung als kleine, aufeinander aufbauende Upstream-PRs geprüft werden,
+statt den eigenständigen Node-Dienst als Monolith in linuxmuster zu übernehmen.
+
+Die konkrete Zuordnung jeder Datei und der noch nötigen kleinen
+Integrationsänderungen beschreibt
+[`native/UPSTREAM-INTEGRATION.md`](native/UPSTREAM-INTEGRATION.md). Der aktuelle
+Portierungsstand steht in [`native/PORTING-STATUS.md`](native/PORTING-STATUS.md),
+die genaue Übergabe in
+[`native/TRANSPLANT-CHECKLIST.md`](native/TRANSPLANT-CHECKLIST.md).
+Alle nativen Tests laufen mit:
+
+```bash
+bash scripts/test-native.sh
+```
+
 ## Kompatibilität
 
 - `linuxmuster-linbo7 >= 4.3.33-0` stellt den nativen Hook bereit; serverseitig
