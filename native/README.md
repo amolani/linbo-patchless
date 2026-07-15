@@ -1,13 +1,13 @@
 # Native linuxmuster integration overlay
 
-This directory is the upstream-oriented Python port of the working
-`linbo-patchless` reference implementation.
-
-The production Node.js implementation remains unchanged outside this directory
-and continues to be the behavioral and end-to-end reference. Files below
-`native/` mirror their intended target paths in the official linuxmuster
-repositories so maintainers can review and transplant small, focused changes
-instead of rewriting the feature from an unrelated monolith.
+This directory is the upstream-oriented Python port of the field-tested
+`linbo-patchless` data contract. The standalone implementation is intentionally
+absent from this branch; it remains unchanged on
+[`main`](https://github.com/amolani/linbo-patchless/tree/main) and at tag
+[`v1.1.1`](https://github.com/amolani/linbo-patchless/tree/v1.1.1) as the
+behavioral and end-to-end reference. Files below `native/` mirror their intended
+target paths in the official linuxmuster repositories so maintainers can review
+and transplant focused changes without carrying a second server runtime.
 
 ## Target architecture
 
@@ -95,16 +95,16 @@ parser can never report a misleading successful assignment.
 
 ## Writer ownership
 
-The Node service and the native Python manager must never write profiles or
-hooks concurrently. A safe migration is:
+The standalone v1.1.1 service and the native Python manager must never write
+profiles or hooks concurrently. When migrating an existing installation:
 
-1. keep Node as the only writer;
-2. run the Python manager in read-only/audit mode;
-3. compare profiles and rendered hooks;
-4. stop `linbo-patchless`;
-5. enable the native manager and reconcile;
-6. perform one real LINBO `Sync + Start` pilot;
-7. retain the unchanged Node package as a rollback path until acceptance.
+1. keep the installed v1.1.1 service as the only writer;
+2. compare its profiles and rendered hooks with the Python reader;
+3. stop and disable `linbo-patchless`;
+4. enable the native manager and reconcile once;
+5. perform one real LINBO `Sync + Start` pilot;
+6. retain the v1.1.1 package from `main`/the release as rollback until
+   acceptance.
 
 The native storage layer uses process-independent file locks because API, CLI
 and future workers may run in separate processes.
@@ -119,11 +119,11 @@ or legacy Patchless ownership header; unrelated LINBO images remain untouched.
 From the repository root:
 
 ```bash
+python3 -m pip install -r requirements-test.txt
 bash scripts/test-native.sh
 ```
 
-The existing Node test suite remains the behavioral regression suite:
-
-```bash
-npm test
-```
+The script checks the Tools overlay, API overlay and retained Windows bootstrap
+contract. The historical end-to-end implementation and its regression suite
+are kept on `main`; they are not runtime or test dependencies of this native
+branch.

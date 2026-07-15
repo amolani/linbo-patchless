@@ -1,19 +1,21 @@
-node_modules/
-.env*
-!.env.example
-*.log
-coverage/
-dist/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-debian/.debhelper/
-debian/.node-build/
-debian/linbo-patchless/
-debian/debhelper-build-stamp
-debian/files
-*.buildinfo
-*.changes
+.ruff_cache/
+.coverage
+coverage/
+htmlcov/
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+.env
 .DS_Store
+
+# Artifacts left by the standalone reference checkout on developer machines.
+node_modules/
+
+# Local assistant settings are never project input.
 .claude/settings.local.json
 .omc/

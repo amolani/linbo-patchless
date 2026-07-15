@@ -82,7 +82,7 @@ Before production activation:
 1. confirm the maintainer decisions listed in
    [UPSTREAM-INTEGRATION.md](UPSTREAM-INTEGRATION.md), especially the canonical
    `/srv/linbo/drivers` root and `.driverpostsync` ownership;
-2. stop the Node writer before enabling native writes;
+2. stop any installed standalone v1.1.1 writer before enabling native writes;
 3. compare parsed existing profiles and rendered hooks;
 4. reconcile once through `LinboDriverManager`;
 5. inspect one assigned image hook and its executable mode;
@@ -90,5 +90,6 @@ Before production activation:
 7. perform one real LINBO `Sync + Start` on a disposable client;
 8. verify the Windows task result and driver log before broad rollout.
 
-The unchanged Node package remains the behavioral oracle and rollback path
-until this staging sequence succeeds.
+The unchanged v1.1.1 release on `main` remains the behavioral oracle and
+rollback path until this staging sequence succeeds; it is not shipped by this
+native branch.

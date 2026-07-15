@@ -1,9 +1,9 @@
 # Native porting status
 
 This is a transplantable integration workbench, not a second production
-service. The unchanged Node.js implementation is the current end-to-end oracle;
-the Python files mirror their eventual paths in the official linuxmuster
-repositories.
+service. The unchanged v1.1.1 implementation on `main` is the end-to-end
+oracle; this branch contains only Python files mirroring their eventual paths
+in the official linuxmuster repositories plus the Windows contract reference.
 
 ## Reviewable implementation stack
 
@@ -13,14 +13,14 @@ repositories.
 | 2 | `linuxmuster-tools:lmn74` | image assignment and deterministic `.driverpostsync` publisher | implemented and unit-tested |
 | 3 | `linuxmuster-tools:lmn74` | public manager facade over stacks 1 and 2 | implemented and unit-tested |
 | 4 | `linuxmuster-api:lmn74` | authenticated profile, inventory, assignment and reconciliation routes | implemented as thin FastAPI adapters and unit-tested |
-| 5 | `linuxmuster-tools:lmn74` | bounded archive ingestion, extraction transactions and durable jobs | not ported yet; Node remains the reference |
+| 5 | `linuxmuster-tools:lmn74` | bounded archive ingestion, extraction transactions and durable jobs | not ported yet; v1.1.1 on `main` remains the reference |
 | 6 | `linuxmuster-api:lmn74` | resumable archive/job endpoints | specified, not ported until stack 5 is stable |
 | 7 | `linuxmuster-webui7:lmn74` | native WebUI module using the authenticated API | specified, not ported yet |
 | 8 | `linuxmuster-linbo7` | supported Windows bootstrap delivery and hook-ownership decision | upstream decision required |
 
-The first four stacks intentionally contain no Node.js, Express, systemd unit,
-extra TCP port, Patchless API key, live-SSH inventory scan or direct filesystem
-access from FastAPI.
+The first four stacks intentionally introduce no second application service,
+systemd unit, extra TCP port, Patchless API key, live-SSH inventory scan or
+direct filesystem access from FastAPI.
 
 For a direct transplant, Tools stacks 1–3 belong in one upstream Tools PR,
 followed by stack 4 as one API PR. They are separate commits here to make the
@@ -48,7 +48,7 @@ than hidden assumptions.
 - malformed or ambiguous matching data fails closed.
 
 The rendered full hook and cleanup tombstone were byte-compared with the
-working Node v1.1.1 generator. After removing the one additional native
+working v1.1.1 generator on `main`. After removing the one additional native
 ownership header, both outputs are identical; both also pass `/bin/sh -n`.
 
 ## Still requiring maintainer decisions
@@ -63,8 +63,9 @@ ownership header, both outputs are identical; both also pass `/bin/sh -n`.
 
 ## Migration rule
 
-Never run the Node service and native Python manager as concurrent writers.
-Compare the Python reader and hook renderer against existing profiles first,
-stop the Node writer, reconcile once with the native manager and then perform a
-real test-client `Sync + Start`. The existing `.deb` remains the rollback path
-until that pilot is accepted.
+Never run the standalone v1.1.1 service and native Python manager as concurrent
+writers. Compare the Python reader and hook renderer against existing profiles
+first, stop the standalone writer, reconcile once with the native manager and
+then perform a real test-client `Sync + Start`. The v1.1.1 release from `main`
+remains the rollback path until that pilot is accepted; it is not part of this
+branch.

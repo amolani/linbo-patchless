@@ -206,7 +206,7 @@ def _is_managed_hook(content: str, image_name: str) -> bool:
     if MANAGED_HEADER in first_lines:
         return True
 
-    # Permit an in-place migration from the field-tested Node publisher.  Both
+    # Permit an in-place migration from the field-tested v1.1.1 publisher. Both
     # exact legacy headers and the exact image name are required; a generic
     # executable shell file is never treated as owned.
     normal_header = f"# Auto-generated driverpostsync script for image: {image_name}"

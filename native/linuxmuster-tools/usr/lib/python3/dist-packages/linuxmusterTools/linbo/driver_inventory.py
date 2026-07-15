@@ -180,8 +180,8 @@ def read_server_hardware_file(
     """Read and decompress one LINBO inventory.
 
     Returns the decoded text and the stat information obtained from the open
-    file descriptor.  Invalid UTF-8 is replaced, matching Node's established
-    ``Buffer.toString('utf8')`` behaviour.
+    file descriptor. Invalid UTF-8 is replaced to preserve the established
+    v1.1.1 inventory behaviour.
     """
 
     compressed, file_stat = _read_bounded_regular_file(path, max_compressed_bytes)

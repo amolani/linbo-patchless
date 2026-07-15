@@ -1,28 +1,52 @@
-# Referenzprüfung: linuxmuster/LINBO 7.4.5
+# Referenzprüfung: linuxmuster/LINBO 7.4
 
-Stand: 15. Juli 2026. Die Plattform- und Hookprüfung begann lesend auf einem
-frisch installierten Referenzserver. Anschließend wurden Paketinstallation,
-Profilzuweisung, LINBO-Sync und der Windows-Treiberlauf auf demselben
-Referenzaufbau praktisch geprüft.
-
-## System
+Stand: 15. Juli 2026. Der frisch installierte Referenzserver wurde für die
+Native-Portierung ausschließlich lesend untersucht. Installiert waren:
 
 - Ubuntu 26.04 LTS
-- `linuxmuster-linbo7 7.4.5`
 - `linuxmuster-base7 7.4.5`
+- `linuxmuster-linbo7 7.4.5`
+- `linuxmuster-tools7 7.4.6`
+- `linuxmuster-api7 7.4.3`
 - `linuxmuster-webui7 7.4.2`
 - `/srv/linbo/linbo-version`: `LINBO 7.4.5: Smells Like Teen Spirit`
 
+Die Python-Portierung aus `native/linuxmuster-tools` und
+`native/linuxmuster-api` ist auf diesem Server noch nicht installiert worden.
+Die Prüfung bestätigt deshalb die vorhandenen linuxmuster-Pfade und den
+LINBO-Datenvertrag, aber noch keinen produktiven Lauf der nativen Tools-/API-
+Integration.
+
+Der anschließend beschriebene Windows-End-to-End-Test wurde mit dem
+eigenständigen Referenzstand v1.1.1 durchgeführt. Er belegt, dass der von der
+Portierung beibehaltene Profil-, Hook- und Windows-Vertrag in der Praxis
+funktioniert. Der native Hook-Renderer wurde zusätzlich bis auf seinen neuen
+Ownership-Header bytegenau mit diesem getesteten Hook verglichen; ein realer
+`Sync + Start` mit den transplantierten Python-Modulen steht dennoch noch aus.
+
+## Bestätigte Serverpfade
+
 Reale Images lagen als
 `/srv/linbo/images/<image>/<image>.qcow2` vor. Companion-Dateien befinden sich
-im gleichen Verzeichnis.
+im gleichen Verzeichnis. Die für die Portierung vorgesehenen Wurzeln existieren
+damit in der erwarteten Struktur:
 
-## Nativer Hook
+```text
+/srv/linbo/drivers
+/srv/linbo/images
+```
+
+Die vorhandene `linuxmuster-api` bindet ihre LINBO-Routen unter `/v1` ein. Die
+Native-Portierung ergänzt dort einen authentifizierten Router und verwendet die
+bereits vorhandene linuxmuster-Rollenprüfung. Sie benötigt keinen zusätzlichen
+Webdienst, eigenen API-Schlüssel oder separaten Port.
+
+## LINBO-Hookvertrag
 
 `linbo_sync` sourct nach der normalen `.postsync` die Datei
 `/cache/<imagebase>.driverpostsync`. `linbo_download_image` lädt sowohl
-`<imagefile>.driverpostsync` als auch `<imagebase>.driverpostsync`; das Projekt
-verwendet den zweiten, stabilen Pfad:
+`<imagefile>.driverpostsync` als auch `<imagebase>.driverpostsync`; die
+Portierung verwendet den zweiten, stabilen Pfad:
 
 ```text
 /srv/linbo/images/<imagebase>/<imagebase>.driverpostsync
@@ -44,8 +68,8 @@ weil LINBO den Companion-Basisnamen intern nicht durchgängig gleich ermittelt.
 Wichtige Randbedingungen:
 
 - Das Entfernen einer Companion-Datei auf dem Server entfernt eine bereits im
-  Clientcache liegende Kopie nicht verlässlich. Deshalb schreibt das Projekt bei
-  null Profilen einen Cleanup-Tombstone.
+  Clientcache liegende Kopie nicht verlässlich. Deshalb schreibt die Portierung
+  bei null Profilen einen Cleanup-Tombstone.
 - Der Rückgabewert des gesourcten Hooks wird von `linbo_sync` nicht in dessen
   eigenen Returncode übernommen. Fehler müssen daher im Hook selbst korrekt
   behandelt und protokolliert werden.
@@ -56,14 +80,15 @@ Wichtige Randbedingungen:
   Der Hook protokolliert Status und Ausgabe deshalb als Diagnose, wertet den
   Rückgabecode allein aber nicht als Beweis für einen fehlgeschlagenen Patch.
 - Ein Profilcache darf bei einem fehlgeschlagenen Download nicht per `--delete`
-  beschädigt werden. Das Projekt synchronisiert deshalb in ein gleiches
-  Dateisystem, aktiviert per `mv` und behält bis dahin den letzten vollständigen
-  Cache. `/usr/bin/mv` und BusyBox-`mv` sind im geprüften LINBO vorhanden.
-- Da derselbe Hook auch für Nicht-Windows-Einträge gesourct werden kann, prüft er
-  den gemounteten Windows-Registrybaum unter `/mnt`, bevor er Cache, Ziel oder
-  Registry verändert.
+  beschädigt werden. Der Hook synchronisiert deshalb in ein Verzeichnis auf
+  demselben Dateisystem, aktiviert per `mv` und behält bis dahin den letzten
+  vollständigen Cache. `/usr/bin/mv` und BusyBox-`mv` sind im geprüften LINBO
+  vorhanden.
+- Da derselbe Hook auch für Nicht-Windows-Einträge gesourct werden kann, prüft
+  er den gemounteten Windows-Registrybaum unter `/mnt`, bevor er Cache, Ziel
+  oder Registry verändert.
 
-## rsync und Rechte
+## rsync und Dateirechte
 
 Das Clientmodul ist read-only und zeigt auf `/srv/linbo`:
 
@@ -75,13 +100,12 @@ uid = nobody
 gid = nogroup
 ```
 
-Treiber unter `/srv/linbo/drivers` müssen daher für `nobody:nogroup` les- und
-traversierbar sein. Der Imagebaum hatte gemischte Eigentümer und keine ACLs.
-Der Installer ändert diese Eigentümer nicht, sondern ergänzt benannte und
-vererbte ACLs für den Dienst. Da ein späteres `mkdir(..., 0755)` das vererbte
-Schreibrecht über die ACL-Maske auf `r-x` reduzieren kann, kontrolliert die
-Readiness zusätzlich jedes gültige qcow2-Image-Verzeichnis. Ein erneuter
-Installer-Lauf korrigiert die ACL bereits vorhandener Verzeichnisse.
+Treiber unter `/srv/linbo/drivers` müssen deshalb für `nobody:nogroup` les- und
+traversierbar sein. Der Imagebaum hatte auf dem Referenzserver gemischte
+Eigentümer. Vor einem nativen Rollout muss im jeweiligen Upstream-Paket geklärt
+und getestet werden, unter welcher Identität Profile und
+`.driverpostsync`-Dateien geschrieben werden. Die Portierung verändert weder
+Image-Eigentümer noch qcow2-Dateien.
 
 ## Hardwareinventar
 
@@ -97,18 +121,23 @@ Die Erfassung wird im Client nur neu erzeugt, wenn `/cache/hwinfo.gz` fehlt.
 Dafür muss die konfigurierte Cache-Partition bereits existieren und unter
 `/cache` eingebunden werden können. Ein neuer Client kann daher LINBO erreichen
 und ein `*_linbo.log` hochladen, ohne dass schon ein `*_hwinfo.gz` entsteht.
-Alter und Stale-Status sind deshalb Bestandteil der API. Raum, Gruppe und IP
-werden optional aus Sophomorix' `devices.csv` ergänzt.
+Alter und Stale-Status sind deshalb Bestandteil der nativen API. Raum, Gruppe
+und IP werden optional aus Sophomorix' `devices.csv` ergänzt.
 
-## Bestätigter Windows-End-to-End-Ablauf
+Die Native-Portierung liest dieses vorhandene Serverinventar. Ein zusätzlicher
+Live-Zugriff auf Clients ist für Profilerkennung und Zuordnung nicht
+vorgesehen.
 
-Mit linuxmuster/LINBO 7.4.5, dem Image `win11_pro_edu` und einem Windows-Client
-vom Modell `LENOVO 21L4S00P00` wurde der vollständige Ablauf bestätigt:
+## Bestätigter Windows-Datenvertrag
+
+Mit linuxmuster/LINBO 7.4.5, dem Image `win11_pro_edu`, einem Windows-Client
+vom Modell `LENOVO 21L4S00P00` und dem Referenzstand v1.1.1 wurde der
+vollständige Datenpfad bestätigt:
 
 - LINBO „Sync + Start“ wählte über DMI das zugeordnete Hardwareprofil und
   übertrug dessen Payload.
-- Der im Golden Image vorbereitete Startup-Task führte den Installer als
-  `SYSTEM` aus.
+- Der im Golden Image vorbereitete Startup-Task führte den einmaligen
+  Treiberbatch als `SYSTEM` aus.
 - PnPUtil meldete 156 Treiberpakete, davon wurden 143 dem Driver Store
   hinzugefügt; passende Geräte wurden unmittelbar gebunden.
 - Der einmalige Batch entfernte sich nach dem terminal erfolgreichen Lauf.
@@ -121,31 +150,8 @@ damit nicht. Ein neuer LINBO-Sync stellt den einmaligen Batch dagegen bewusst
 erneut bereit, etwa nachdem ein serverseitiges Treiberprofil aktualisiert
 wurde.
 
-## Client-SSH
-
-- Dropbear-Port: 2222
-- Passwortanmeldung deaktiviert
-- `update-linbofs` übernimmt `/root/.ssh/id_*.pub` in die Client-
-  `authorized_keys`.
-- Der früher angenommene Schlüssel
-  `/etc/linuxmuster/linbo/ssh_host_rsa_key_client` existiert nicht.
-- Alle Clients erhalten denselben, serverseitig bekannten Ed25519-Dropbear-
-  Hostkey. Dessen Fingerprint kann der Installer sicher ableiten und pinnen.
-
-Das Projekt erstellt daher einen eigenen Ed25519-Authentifizierungsschlüssel,
-legt dessen Public Key unter `/root/.ssh/id_linbo_patchless.pub` ab und ruft das
-unterstützte `update-linbofs` auf. Danach liest der Installer
-`.ssh/authorized_keys` aus dem ausgelieferten XZ-cpio-Archiv
-`/srv/linbo/linbofs64` und setzt seinen Marker erst, wenn Typ und Key-Material
-tatsächlich enthalten sind. Die normalen Root-Identitäten des Servers werden
-dem Node-Dienst nicht freigegeben.
-
-## Abhängigkeiten der frischen Installation
-
-Bereits vorhanden waren unter anderem `rsync`, `unzip`, `setfacl`, OpenSSL und
-OpenSSH. Nicht vorhanden waren Node.js, npm, 7-Zip und `innoextract`.
-
-Ubuntu 26.04 bot bei der Prüfung `7zip 26.00+dfsg-1` mit dem Binary `7zz` an;
-`p7zip-full` war nicht mehr verfügbar. Service und Installer erkennen deshalb
-zuerst `7zz`, verwenden `7z` nur als kompatiblen Fallback und lehnen Versionen
-vor 25.01 geschlossen ab.
+Dieser Test validiert den von der Python-Portierung beibehaltenen Datenvertrag,
+nicht deren Integration in die installierten linuxmuster-Pakete. Die offene
+Abnahme besteht deshalb aus Transplantation in `linuxmuster-tools` und
+`linuxmuster-api`, Hook-Reconciliation und einem erneuten realen
+`Sync + Start` auf einem entbehrlichen Testclient.

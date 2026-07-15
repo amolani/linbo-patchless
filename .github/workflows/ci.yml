@@ -1,181 +1,38 @@
-name: CI
+name: Native CI
 
 on:
   push:
-    branches: [main, 'agent/**']
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: native-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  native-upstream-overlay:
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.14']
+
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
+          cache: pip
 
-      - name: Install native overlay test dependencies
-        run: >-
-          python -m pip install
-          'fastapi>=0.137.1'
-          'httpx>=0.28'
-          'pytest>=8,<9'
-          'ruff>=0.12,<1'
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-test.txt
 
-      - name: Native linuxmuster-tools and API tests
+      - name: Validate test entrypoint
+        run: bash -n scripts/test-native.sh
+
+      - name: Test native overlays and Windows contract
         run: bash scripts/test-native.sh
-
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - run: npm ci
-
-      - name: Production dependency audit
-        run: npm audit --omit=dev --audit-level=high
-
-      - name: Unit and API tests
-        run: npm run test:ci
-
-      - name: Installer syntax
-        run: bash -n install.sh
-
-      - name: Compose configuration
-        run: docker compose config --quiet
-
-      - name: Container build
-        run: docker build --tag linbo-patchless:ci .
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: coverage
-          path: coverage/
-
-  package:
-    needs: test
-    runs-on: ubuntu-latest
-    container: ubuntu:26.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install package build dependencies
-        run: |
-          apt-get update
-          apt-get install --yes --no-install-recommends \
-            build-essential debhelper devscripts lintian nodejs npm rsync
-
-      - name: Validate Debian source package
-        run: dpkg-source --build .
-
-      - name: Build Debian package
-        run: ./scripts/build-deb.sh
-
-      - name: Inspect Debian package
-        run: |
-          package="$(find dist -maxdepth 1 -type f -name '*.deb' -print -quit)"
-          test -n "$package"
-          dpkg-deb --info "$package"
-          dpkg-deb --contents "$package"
-          lintian --fail-on error "$package"
-
-          control_dir="$(mktemp -d)"
-          package_root="$(mktemp -d)"
-          dpkg-deb --control "$package" "$control_dir"
-          dpkg-deb --extract "$package" "$package_root"
-          sh -n "$control_dir/postinst"
-          sh -n "$control_dir/postrm"
-
-          test -f "$package_root/usr/lib/linbo-patchless/src/index.js"
-          test ! -e "$package_root/usr/lib/linbo-patchless/package-lock.json"
-          node -e '
-            const pkg = require(process.argv[1]);
-            if (pkg.devDependencies || pkg.scripts) process.exit(1);
-          ' "$package_root/usr/lib/linbo-patchless/package.json"
-          find "$package_root/usr/share/doc/linbo-patchless" \
-            -name 'THIRD-PARTY-NOTICES.txt*' -print -quit | grep -q .
-          if find "$package_root/usr/lib/linbo-patchless" \
-            -type f -name '*.node' -print -quit | grep -q .; then
-            echo 'Architecture-all package contains a native Node module' >&2
-            exit 1
-          fi
-          if find "$package_root/usr/lib/linbo-patchless/node_modules" -type f \
-            \( -name '.eslintrc' -o -name '.eslintrc.*' -o -name '.eslintignore' \
-            -o -name '.npmignore' -o -name '.gitattributes' -o -name '.gitignore' \
-            -o -name '.nycrc' -o -name '.nycrc.*' -o -name '.travis.yml' \
-            -o -name '.coveralls.yml' \
-            -o -name '.prettierignore' -o -name '.prettierrc' -o -name '.prettierrc.*' \
-            -o -name 'eslint.config.js' -o -name 'eslint.config.mjs' \
-            -o -name 'tsconfig.json' -o -name 'Jenkinsfile' -o -name 'Makefile' \) \
-            -print -quit | grep -q .; then
-            echo 'Package contains npm development metadata rejected by Lintian' >&2
-            exit 1
-          fi
-          if find "$package_root/usr/lib/linbo-patchless/node_modules" -type d \
-            \( -iname test -o -iname tests -o -iname bench -o -iname benchmark \
-            -o -iname benchmarks -o -iname example -o -iname examples \
-            -o -iname fixture -o -iname fixtures -o -iname help \
-            -o -iname doc -o -iname docs \
-            -o -name '.*' \) \
-            -print -quit | grep -q .; then
-            echo 'Package contains npm tests, benchmarks, or CI metadata' >&2
-            exit 1
-          fi
-          if find "$package_root/usr/lib/linbo-patchless/node_modules" -type f \
-            \( -iname 'bench.js' -o -iname 'benchmark.js' -o -iname '*.bench.js' \
-            -o -iname 'test.js' -o -iname 'test-*.js' -o -iname '*.test.js' \
-            -o -iname '*-test.js' -o -iname 'tests.js' -o -iname '*.test-d.ts' \
-            -o -iname 'example.js' -o -iname 'example-*.js' -o -iname '*-example.js' \
-            -o -iname '*.d.ts' -o -iname '*.d.cts' -o -iname '*.d.mts' \
-            -o -iname '*.ts' -o -iname '*.cts' -o -iname '*.mts' -o -iname '*.map' \
-            -o -iname '*.gyp' -o -iname '*.gypi' -o -iname '*.c' -o -iname '*.cc' \
-            -o -iname '*.bat' -o -iname '*.exe' -o -iname '*.sh' \
-            -o -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' \
-            -o -iname '*.ico' -o -iname '*.svg' -o -name 'CNAME' -o -name '.*' \
-            -o -name 'id_rsa*' \
-            -o -name 'id_dsa*' -o -name 'id_ecdsa*' -o -name 'id_ed25519*' \
-            -o -name '*.ppk' -o -name '*_key.pem' \) \
-            -print -quit | grep -q .; then
-            echo 'Package contains npm benchmark files or private test keys' >&2
-            exit 1
-          fi
-          if find "$package_root/usr/lib/linbo-patchless/node_modules" -type f \
-            \( -iname '*.md' -o -iname '*.markdown' \) \
-            ! -iname 'license*' ! -iname 'copying*' ! -iname 'notice*' \
-            -print -quit | grep -q .; then
-            echo 'Package contains non-license npm documentation' >&2
-            exit 1
-          fi
-          test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/.bin"
-          test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/mime/src/build.js"
-          test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/pino-pretty/coverage-map.js"
-          test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/pino/index.html"
-          node scripts/sanitize-production-manifests.js \
-            "$package_root/usr/lib/linbo-patchless/node_modules" --check
-          node -e 'require(process.argv[1]); require(process.argv[2])' \
-            "$package_root/usr/lib/linbo-patchless/src/index.js" \
-            "$package_root/usr/lib/linbo-patchless/node_modules/ssh2"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linbo-patchless-deb
-          path: dist/*.deb
-          if-no-files-found: error

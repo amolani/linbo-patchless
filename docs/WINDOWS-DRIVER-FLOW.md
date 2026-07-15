@@ -1,24 +1,32 @@
-# Windows-Treiberfluss
+# Windows-Treiberfluss der Native-Portierung
 
-## Zielbild
+## Zielbild und aktueller Status
 
-LINBO Patchless trennt die Treiberbereitstellung vom Golden Image. Projektseitig
-enthält das Image einmalig nur den vertrauenswürdigen Windows-Startup-Task mit
-Runner, Marker und geschützten Verzeichnissen. Die eigentlichen Treiber liegen
-auf dem linuxmuster-Server, werden anhand des Clientmodells ausgewählt und erst
-beim LINBO-Sync in die konkrete Windows-Installation kopiert.
+Die Portierung trennt die Treiberbereitstellung vom Golden Image. Das Image
+enthält einmalig nur den vertrauenswürdigen Windows-Startup-Task mit Runner,
+Marker und geschützten Verzeichnissen. Die eigentlichen Treiber liegen unter
+`/srv/linbo/drivers` auf dem linuxmuster-Server, werden anhand des Clientmodells
+ausgewählt und erst beim LINBO-Sync in die konkrete Windows-Installation
+kopiert.
 
 Damit entfällt die manuelle Treiberinstallation pro Gerät und die Pflege eines
 eigenen Golden Images für jedes Hardwaremodell. Beliebig viele
 Hardwareprofile können demselben Image zugeordnet werden; jeder Client wählt
-anhand seiner eigenen DMI-Werte. Ein neues oder aktualisiertes Treiberpaket
-erfordert normalerweise nur:
+anhand seiner eigenen DMI-Werte.
 
-1. Profil bzw. Paket auf dem Server anlegen oder aktualisieren.
-2. Profil dem gewünschten Windows-Image zuweisen.
-3. Auf einem Testclient in LINBO „Sync + Start“ ausführen.
-4. Treiberlog und Gerätemanager prüfen und einen von Windows angeforderten
-   Neustart durchführen.
+Der aktuelle Native-Overlay implementiert in `linuxmuster-tools` Inventar,
+Profil- und Matchverwaltung, Image-Zuordnung sowie transaktionale
+`.driverpostsync`-Erzeugung. `linuxmuster-api` stellt dafür dünne,
+authentifizierte Routen bereit. Archivimport, Hintergrundjobs und die native
+WebUI sind noch nicht Teil dieses Stands. Bis eine Importfunktion hinzukommt,
+muss eine vorbereitete, signierte INF-Payload kontrolliert in das Profil auf
+dem Server gelegt werden.
+
+Die Native-Portierung wurde noch nicht auf dem Referenzserver installiert. Der
+bestätigte End-to-End-Lauf stammt aus dem Referenzstand v1.1.1 und validiert
+den kompatibel beibehaltenen Profil-, Hook- und Windows-Datenvertrag. Ein
+erneuter realer `Sync + Start` nach der Transplantation in die offiziellen
+Pakete bleibt Teil der Abnahme.
 
 ## Warum Windows einmal vorbereitet werden muss
 
@@ -46,19 +54,48 @@ noch ein erneuter manueller Windows-Schritt für jedes Treiberpaket nötig.
 
 Der LINBO-Hook kann im offline gemounteten Windows nur Taskdatei und exakten
 Projektmarker sehen. Er kann nicht prüfen, ob der Task später in Windows
-deaktiviert oder verändert wurde. Der Bootstrap verifiziert die Registrierung
-zum Erstellungszeitpunkt; der reale Testrollout muss ihren Zustand erneut
-kontrollieren.
+deaktiviert oder verändert wurde. Das Bootstrap-Skript verifiziert die
+Registrierung zum Erstellungszeitpunkt; der reale Testrollout muss ihren
+Zustand erneut kontrollieren.
+
+## Zuständigkeiten
+
+```text
+linuxmuster-api
+    authentifiziert Administratoren und validiert HTTP-Eingaben
+        |
+        v
+LinboDriverManager in linuxmuster-tools
+    verwaltet Profile und Image-Zuordnungen
+    erzeugt <image>.driverpostsync atomisch
+        |
+        v
+/srv/linbo/drivers und /srv/linbo/images
+        |
+        v
+LINBO Sync + Start
+    gleicht DMI ab und kopiert nur passende Treiber
+        |
+        v
+Windows SYSTEM-Task
+    führt den einmaligen pnputil-Batch aus
+```
+
+Die `.driverpostsync`-Datei wird somit von der Fachlogik in
+`linuxmuster-tools` erzeugt. Die API schreibt den Hook nicht selbst, sondern
+delegiert Zuweisung und Reconciliation an `LinboDriverManager`.
 
 ## Automatischer Ablauf
 
-1. LINBO stellt sein Hardwareinventar auf dem Server bereit.
+1. LINBO legt sein Hardwareinventar unter
+   `/var/log/linuxmuster/linbo/<hostname>_hwinfo.gz` auf dem Server ab.
 2. Ein Administrator erstellt daraus ein DMI-basiertes Treiberprofil und legt
-   signierte INF-Treiber darin ab.
-3. Alle Hardwareprofile dürfen demselben Image zugewiesen werden. Jede
-   Zuweisung aktualisiert den gemeinsamen nativen `<image>.driverpostsync`-Hook.
-4. Beim Sync mountet LINBO Windows unter `/mnt` und lädt zunächst ausschließlich
-   die kleinen `match.conf`-Dateien der zugeordneten Profile.
+   eine vorbereitete, signierte INF-Payload darin ab.
+3. Mehrere Hardwareprofile dürfen demselben Image zugewiesen werden. Jede
+   Zuweisung lässt `LinboDriverManager` den gemeinsamen
+   `<image>.driverpostsync`-Hook atomisch aktualisieren.
+4. Beim Sync mountet LINBO Windows unter `/mnt` und lädt zunächst
+   ausschließlich die kleinen `match.conf`-Dateien der zugeordneten Profile.
 5. Der Client prüft DMI-Hersteller und Produkt und lädt nur die vollständig
    passenden Treiberpayloads atomisch in seinen Cache. Nicht passende große
    Pakete werden nicht übertragen.
@@ -82,9 +119,10 @@ passt oder bereits ein besserer bzw. neuerer Treiber aktiv ist.
 
 Die Matchregeln werden geschlossen ausgewertet. Im Abschnitt `[match]` sind
 nur `vendor` und `product` zulässig; unbekannte oder vertippte Schlüssel, ein
-fehlender Abschnitt oder ein leerer bzw. mehrfacher Hersteller machen das Profil ungültig.
-Der Client überspringt ein solches Profil, statt eine möglicherweise zu breite
-Treiberzuordnung anzunehmen. Kommentarzeilen mit `#` oder `;` bleiben erlaubt.
+fehlender Abschnitt oder ein leerer bzw. mehrfacher Hersteller machen das
+Profil ungültig. Der Client überspringt ein solches Profil, statt eine
+möglicherweise zu breite Treiberzuordnung anzunehmen. Kommentarzeilen mit `#`
+oder `;` bleiben erlaubt.
 
 Die Diagnose bleibt über Neustarts hinweg unter
 `C:\ProgramData\LINBO-Patchless\driver-install.log` erhalten. Der LINBO-Teil
@@ -96,10 +134,10 @@ protokolliert zusätzlich nach `/cache/linbo-driverpostsync.log`.
   Architektur
 - Netzwerk-, Grafik-, Audio-, Chipsatz- und ähnliche Gerätetreiber, sofern
   Windows bereits starten kann
-- mehrere INF-Dateien und Unterverzeichnisse innerhalb eines Pakets
+- mehrere INF-Dateien und Unterverzeichnisse innerhalb eines Profils
 - ein Golden Image mit vielen DMI-basierten Hardwareprofilen
 - selektiver Transfer nur der zu diesem Client passenden großen Profilordner
-- Aktualisierungen durch Austausch des serverseitigen Profils und erneuten
+- Aktualisierungen durch Austausch der serverseitigen Payload und erneuten
   Sync, ohne das Bootstrap-Skript erneut auszuführen
 
 Ob Windows einen Treiber tatsächlich bindet, entscheidet weiterhin anhand von
@@ -113,27 +151,36 @@ installiert wird.
   zum Task Scheduler startet, kommt der Startup-Task zu spät. Diese Treiber
   müssen bereits im Golden Image vorhanden sein oder später über einen
   getrennten Offline-DISM-Workflow eingebunden werden.
-- **Hersteller-Setup statt INF:** EXE-Pakete werden nur sicher entpackt. Ein
-  darin enthaltenes Hersteller-Setup wird nicht ausgeführt. Ohne extrahierbare
-  INF-Datei gibt es nichts für `pnputil` zu installieren.
+- **Hersteller-Setup statt INF:** Der aktuelle Native-Stand importiert oder
+  startet keine EXE-Pakete. Auch eine spätere Extraktionsschicht darf ein
+  darin enthaltenes Hersteller-Setup nicht ungeprüft ausführen. Ohne
+  extrahierbare INF-Datei gibt es nichts für `pnputil` zu installieren.
 - **Zusatzanwendungen und Firmware:** Control Center, Tray-Tools, Dienste,
   Firmware-Updater, Lizenzdialoge und andere OEM-Software sind nicht Teil des
   INF-Treiberflusses.
-- **Falsches DMI-Profil:** Das heutige Matching wählt Pakete nach Hersteller und
-  Modell. Ein zukünftiger INF-/Hardware-ID-Abgleich soll Fehlzuordnungen noch
-  früher erkennen; bis dahin gehört ein Testclient zum Rollout.
+- **Falsches DMI-Profil:** Das heutige Matching wählt Pakete nach Hersteller
+  und Modell. Ein zukünftiger INF-/Hardware-ID-Abgleich soll Fehlzuordnungen
+  noch früher erkennen; bis dahin gehört ein Testclient zum Rollout.
 - **Fehlender SYSTEM-Task:** Der Kompatibilitätsfallback über `RunOnce` wird
   erst bei einer Administratoranmeldung ausgeführt und ist kein vollständig
   unbeaufsichtigter Pfad.
 
-## Prüfung vor dem Rollout
+## Bestätigter Referenzlauf und offene Native-Abnahme
 
-Der Ablauf wurde auf linuxmuster/LINBO 7.4.5 mit einem Windows-Client
-`LENOVO 21L4S00P00` vollständig bestätigt. Nach „Sync + Start“ lief die
-Installation als `SYSTEM`; `pnputil` erkannte 156 Pakete und fügte 143 hinzu.
-Der einmalige Batch wurde entfernt. Nach dem angeforderten Neustart beendete
-sich der weiterhin vorhandene Startup-Task ohne erneuten `pnputil`-Lauf mit
-`LastTaskResult : 0`.
+Der kompatible Datenvertrag wurde auf linuxmuster/LINBO 7.4.5 mit einem
+Windows-Client `LENOVO 21L4S00P00` und dem Referenzstand v1.1.1 vollständig
+bestätigt. Nach „Sync + Start“ lief die Installation als `SYSTEM`; `pnputil`
+erkannte 156 Pakete und fügte 143 hinzu. Der einmalige Batch wurde entfernt.
+Nach dem angeforderten Neustart beendete sich der weiterhin vorhandene
+Startup-Task ohne erneuten `pnputil`-Lauf mit `LastTaskResult : 0`.
+
+Vor einem breiten Rollout der Native-Portierung sind zusätzlich erforderlich:
+
+1. Tools- und API-Overlay in die vorgesehenen Upstream-Pakete transplantieren.
+2. Profile und gerenderten Hook mit dem bekannten Referenzstand vergleichen.
+3. Zuweisungen einmal über `LinboDriverManager` reconciliieren.
+4. Auf einem entbehrlichen Client einen neuen `Sync + Start` ausführen.
+5. Taskzustand, Treiberlog, Gerätemanager und erneuten Neustart kontrollieren.
 
 Im vorbereiteten Golden Image:
 
@@ -164,5 +211,5 @@ pnputil /enum-drivers
 Der Runner beendet sich bei einer unsicheren Eigentümer-/ACL-Situation mit
 Code `5`, noch bevor der Batch und damit das Windows-Treiberlog gestartet wird.
 In diesem Fall sind `LastTaskResult`, `icacls` und das LINBO-Log die
-entscheidenden Diagnosen. Zusätzlich Gerätemanager und Treiberbestand prüfen.
-Erst danach sollte das Profil auf weitere Geräte oder Räume ausgerollt werden.
+entscheidenden Diagnosen. Erst nach einer erfolgreichen Native-Abnahme sollte
+das Profil auf weitere Geräte oder Räume ausgerollt werden.
