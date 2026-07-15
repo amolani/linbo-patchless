@@ -18,12 +18,14 @@ In particular, `routers_v1/linbo.py` already describes itself as a thin REST
 layer over `linuxmusterTools.linbo`. This overlay follows that existing split
 instead of moving filesystem or driver logic into FastAPI.
 
-The clean reference server at `10.0.0.14` was checked read-only as well. It
-currently has `linuxmuster-tools7 7.4.6`, `linuxmuster-api7 7.4.3`,
-`linuxmuster-linbo7 7.4.5` and Python 3.14.4. The expected package paths,
-`/srv/linbo/drivers`, `/srv/linbo/images`, the commented driver export and the
-existing `/v1` LINBO router inclusion are all present. The overlay therefore
-targets the same layout while using the newer reviewed `lmn74` source heads.
+The clean reference server at `10.0.0.14` was first checked read-only. It has
+`linuxmuster-tools7 7.4.6`, `linuxmuster-api7 7.4.3`,
+`linuxmuster-linbo7 7.4.5` and Python 3.14.4. Commit `e55df3a` was then
+transplanted reversibly into those package paths. Manager imports, the isolated
+hook lifecycle, official API startup, JWT/RBAC, profile CRUD and creation from
+real LINBO inventory passed. No real image hook was changed. The overlay thus
+matches the installed layout while still requiring a final client
+`Sync + Start` with a real signed payload.
 
 ## linuxmuster-tools
 

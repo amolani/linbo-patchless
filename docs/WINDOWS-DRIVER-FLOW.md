@@ -22,11 +22,13 @@ WebUI sind noch nicht Teil dieses Stands. Bis eine Importfunktion hinzukommt,
 muss eine vorbereitete, signierte INF-Payload kontrolliert in das Profil auf
 dem Server gelegt werden.
 
-Die Native-Portierung wurde noch nicht auf dem Referenzserver installiert. Der
-bestätigte End-to-End-Lauf stammt aus dem Referenzstand v1.1.1 und validiert
-den kompatibel beibehaltenen Profil-, Hook- und Windows-Datenvertrag. Ein
-erneuter realer `Sync + Start` nach der Transplantation in die offiziellen
-Pakete bleibt Teil der Abnahme.
+Die Native-Portierung wurde inzwischen auf dem zurückgesetzten Referenzserver
+als reversibler Overlay in die vorhandenen Tools-/API-Paketpfade transplantiert.
+Manager, Authentifizierung, Inventar, Profil-CRUD und der vollständige
+Hook-Lebenszyklus in einem isolierten Dateibaum sind bestätigt. Der frühere
+End-to-End-Lauf mit v1.1.1 validiert weiterhin den kompatibel beibehaltenen
+Windows-Datenvertrag. Ein erneuter realer `Sync + Start` mit echter Payload und
+Image-Zuweisung bleibt Teil der Abnahme.
 
 ## Warum Windows einmal vorbereitet werden muss
 

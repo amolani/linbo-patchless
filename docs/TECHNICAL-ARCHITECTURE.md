@@ -438,13 +438,16 @@ LINBO-Hook sicher publizieren.
 
 Vor einem produktiven Merge sind vier Ebenen zu prüfen:
 
-1. **Unit:** Ruff, Tools-, API- und Windows-Vertragstests dieses Branches.
-2. **Transplant:** echte Imports im jeweiligen Upstream-Checkout und
-   Paketabhängigkeit.
-3. **Server:** Rechte, Profilmigration, Hook-Reconcile und Shellsyntax auf
-   einem Stagingsystem.
-4. **Client:** realer `Sync + Start`, Windows-Task, ACL, Treiberlog,
-   Gerätemanager und ein weiterer Neustart.
+1. **Unit – bestätigt:** Ruff, Tools-, API- und Windows-Vertragstests dieses
+   Branches.
+2. **Transplant – auf dem Referenzserver bestätigt:** echte Manager-/Router-
+   Imports in den installierten Tools-/API-Paketpfaden.
+3. **Server – bestätigt:** isolierter Hook-Lebenszyklus, offizielle API,
+   JWT/RBAC, Inventar und echtes Profil-CRUD; reale Image-Hooks blieben
+   unberührt.
+4. **Client – offen:** echter `Sync + Start` mit signierter Payload und
+   Testimage, anschließend Windows-Task, ACL, Treiberlog, Gerätemanager und ein
+   weiterer Neustart.
 
 Der auf `v1.1.1` bestätigte Lauf mit 156 erkannten und 143 hinzugefügten
 Treiberpaketen validiert den beibehaltenen Datenvertrag. Er ersetzt nicht die

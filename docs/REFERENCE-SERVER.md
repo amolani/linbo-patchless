@@ -1,7 +1,8 @@
 # Referenzprüfung: linuxmuster/LINBO 7.4
 
-Stand: 15. Juli 2026. Der frisch installierte Referenzserver wurde für die
-Native-Portierung ausschließlich lesend untersucht. Installiert waren:
+Stand: 15. Juli 2026. Der zurückgesetzte Referenzserver wurde zunächst
+ausschließlich lesend untersucht und anschließend kontrolliert mit Branch-
+Commit `e55df3a` getestet. Die Paketbasis war:
 
 - Ubuntu 26.04 LTS
 - `linuxmuster-base7 7.4.5`
@@ -12,17 +13,39 @@ Native-Portierung ausschließlich lesend untersucht. Installiert waren:
 - `/srv/linbo/linbo-version`: `LINBO 7.4.5: Smells Like Teen Spirit`
 
 Die Python-Portierung aus `native/linuxmuster-tools` und
-`native/linuxmuster-api` ist auf diesem Server noch nicht installiert worden.
-Die Prüfung bestätigt deshalb die vorhandenen linuxmuster-Pfade und den
-LINBO-Datenvertrag, aber noch keinen produktiven Lauf der nativen Tools-/API-
-Integration.
+`native/linuxmuster-api` wurde danach als reversibler Overlay in die vorhandene
+Paketstruktur transplantiert. Vorher wurden die beiden Paketbäume, Prüfsummen,
+Versionen und der API-Dienstzustand gesichert. Die offizielle
+`linuxmuster-api` startet seitdem mit dem zusätzlichen Router auf ihrem
+bestehenden HTTPS-Listener; es wurde kein zweiter Dienst oder Port angelegt.
 
 Der anschließend beschriebene Windows-End-to-End-Test wurde mit dem
 eigenständigen Referenzstand v1.1.1 durchgeführt. Er belegt, dass der von der
 Portierung beibehaltene Profil-, Hook- und Windows-Vertrag in der Praxis
 funktioniert. Der native Hook-Renderer wurde zusätzlich bis auf seinen neuen
-Ownership-Header bytegenau mit diesem getesteten Hook verglichen; ein realer
-`Sync + Start` mit den transplantierten Python-Modulen steht dennoch noch aus.
+Ownership-Header bytegenau mit diesem getesteten Hook verglichen. Der native
+Serverpfad ist nun geprüft; ein realer Client-`Sync + Start` mit einem echten
+Treiberprofil steht weiterhin aus.
+
+## Bestätigter Native-Serverlauf
+
+Auf der oben genannten Paketbasis wurden folgende Prüfungen erfolgreich
+durchgeführt:
+
+- Import der öffentlichen `LinboDriverManager`-Fassade unter Python 3.14.4;
+- isolierter Profil-, Match-, Image-, Hook-, Reconcile-, Tombstone- und
+  Löschlauf in einem temporären Dateibaum;
+- Neustart der offiziellen `linuxmuster-api` ohne Warnungen oder Fehler;
+- neun Native-Pfade in OpenAPI unter `/v1/linbo/drivers/...`;
+- `401` ohne Token und `200` mit dem vorhandenen Global-Admin-JWT;
+- Erkennung der beiden Images `mint` und `win11_pro_edu`;
+- Einlesen von vier vorhandenen LINBO-Inventaren;
+- Profil anlegen, Matchregel ändern und Profil löschen über die echte API;
+- Profil aus einem echten Inventar erzeugen und wieder löschen.
+
+Die Testprofile wurden vollständig entfernt. `/srv/linbo/drivers` enthält nur
+den prozessübergreifenden Lock. Weder `mint` noch `win11_pro_edu` erhielt bei
+diesen Server-Smokes einen `.driverpostsync`-Hook.
 
 ## Bestätigte Serverpfade
 
@@ -150,8 +173,8 @@ damit nicht. Ein neuer LINBO-Sync stellt den einmaligen Batch dagegen bewusst
 erneut bereit, etwa nachdem ein serverseitiges Treiberprofil aktualisiert
 wurde.
 
-Dieser Test validiert den von der Python-Portierung beibehaltenen Datenvertrag,
-nicht deren Integration in die installierten linuxmuster-Pakete. Die offene
-Abnahme besteht deshalb aus Transplantation in `linuxmuster-tools` und
-`linuxmuster-api`, Hook-Reconciliation und einem erneuten realen
+Dieser frühere Test validiert den von der Python-Portierung beibehaltenen
+Datenvertrag. Die Transplantation und der serverseitige Native-Lauf sind
+inzwischen zusätzlich bestätigt. Offen bleiben das Einbringen einer echten
+signierten INF-Payload, die Zuweisung zu einem Testimage und ein erneuter realer
 `Sync + Start` auf einem entbehrlichen Testclient.

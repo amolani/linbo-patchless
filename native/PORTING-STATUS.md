@@ -35,6 +35,16 @@ upstream checkouts. That transplant check, the two one-line router/export
 edits and the API package dependency bump are explicit hand-off steps rather
 than hidden assumptions.
 
+## Reference-server transplant
+
+Commit `e55df3a` was transplanted reversibly onto a clean linuxmuster 7.4
+reference server with `linuxmuster-tools7 7.4.6`, `linuxmuster-api7 7.4.3`,
+Python 3.14.4 and FastAPI 0.139. The public manager import, isolated hook
+lifecycle, official API startup, OpenAPI registration, existing JWT/RBAC,
+authenticated profile CRUD and profile creation from real LINBO inventory all
+passed. Test profiles were removed and no real image hook was changed. A real
+client `Sync + Start` with an actual signed driver payload remains pending.
+
 ## Behavioral compatibility carried forward
 
 - canonical root `/srv/linbo/drivers`;

@@ -110,6 +110,20 @@ DELETE /v1/linbo/drivers/profiles/{profile}
 FastAPI validiert Requests und übersetzt Fehler in HTTP-Statuscodes. Es greift
 nicht selbst auf `/srv/linbo` zu; die Fachlogik bleibt in `linuxmuster-tools`.
 
+## Bestätigter Referenzserver-Status
+
+Branch-Commit `e55df3a` wurde reversibel auf einem zurückgesetzten
+linuxmuster-7.4-Server mit Tools 7.4.6, API 7.4.3, LINBO 7.4.5 und Python 3.14.4
+transplantiert. Bestätigt sind Manager-Import, isolierter Hook-Lebenszyklus,
+Start der offiziellen API, vorhandene JWT-/Rollenprüfung, Erkennung von Images
+und Inventaren sowie echtes Profil-CRUD einschließlich Profilerstellung aus
+einem LINBO-Inventar. Die Testprofile wurden entfernt und kein vorhandenes
+Image verändert.
+
+Noch offen ist ausschließlich die Client-Abnahme des nativen Stands: eine
+echte signierte INF-Payload einbringen, das Profil einem Testimage zuweisen und
+auf einem entbehrlichen Client `Sync + Start` ausführen.
+
 ## Bewusst noch nicht implementiert
 
 Der Branch deckt den sicheren Profil-, Inventar-, Zuweisungs- und Hook-Kern ab.
