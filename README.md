@@ -127,6 +127,10 @@ Offline-DISM- bzw. Golden-Image-Fall.
 
 Warum der einmalige Windows-Schritt notwendig ist und welche Grenzen gelten,
 beschreibt [docs/WINDOWS-DRIVER-FLOW.md](docs/WINDOWS-DRIVER-FLOW.md).
+Eine sehr detaillierte Gesamtdarstellung mit Komponenten-, Sequenz-, Zustands-
+und Datenflussdiagrammen, dem rein serverseitigen Betriebsablauf sowie einer
+konkreten Repository- und PR-Karte für das Upstreaming steht in
+[docs/TECHNICAL-ARCHITECTURE.md](docs/TECHNICAL-ARCHITECTURE.md).
 
 ## Kompatibilität
 
