@@ -1,0 +1,3 @@
+# The package intentionally ships the pinned upstream Node.js runtime privately.
+# Its embedded zlib is updated together with that runtime.
+linbo-patchless binary: embedded-library zlib [usr/lib/linbo-patchless/runtime/node]

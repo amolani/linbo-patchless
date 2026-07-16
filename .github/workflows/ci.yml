@@ -185,8 +185,10 @@ jobs:
           test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/mime/src/build.js"
           test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/pino-pretty/coverage-map.js"
           test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/pino/index.html"
-          test -f "$package_root/usr/share/doc/linbo-patchless/runtime/NODE-LICENSE.txt"
-          test -f "$package_root/usr/share/doc/linbo-patchless/runtime/7ZIP-LICENSE.txt"
+          test -f "$package_root/usr/share/doc/linbo-patchless/runtime/NODE-LICENSE.txt.gz"
+          test -f "$package_root/usr/share/doc/linbo-patchless/runtime/7ZIP-LICENSE.txt.gz"
+          gzip -t "$package_root/usr/share/doc/linbo-patchless/runtime/NODE-LICENSE.txt.gz"
+          gzip -t "$package_root/usr/share/doc/linbo-patchless/runtime/7ZIP-LICENSE.txt.gz"
           test -f "$package_root/usr/share/doc/linbo-patchless/runtime/SOURCES.txt"
           "$bundled_node" scripts/sanitize-production-manifests.js \
             "$package_root/usr/lib/linbo-patchless/node_modules" --check

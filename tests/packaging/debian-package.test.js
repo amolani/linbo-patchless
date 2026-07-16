@@ -36,6 +36,7 @@ describe('Debian package', () => {
     const runtimeFetcher = read('packaging/fetch-lmn73-runtime.sh');
     const runtimeSources = read('packaging/runtime/SOURCES.txt');
     const workflow = read('.github/workflows/ci.yml');
+    const lintianOverrides = read('debian/linbo-patchless.lintian-overrides');
     const buildCommands = builder.match(/for command_name in ([^;]+); do/)?.[1];
 
     expect(rules).toContain(
@@ -106,8 +107,15 @@ describe('Debian package', () => {
     expect(workflow).toContain(
       'test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/ssh2"'
     );
+    expect(workflow).toContain('runtime/NODE-LICENSE.txt.gz');
+    expect(workflow).toContain('runtime/7ZIP-LICENSE.txt.gz');
+    expect(workflow).toContain('gzip -t');
     expect(workflow).toContain('sanitize-production-manifests.js');
     expect(workflow).toContain('--check');
+    expect(lintianOverrides.trim().split('\n').at(-1)).toBe(
+      'linbo-patchless binary: embedded-library zlib [usr/lib/linbo-patchless/runtime/node]'
+    );
+    expect(lintianOverrides).not.toMatch(/^\s*linbo-patchless(?:\s+binary)?:\s*\*/m);
     expect(JSON.parse(read('package.json')).dependencies).not.toHaveProperty('ssh2');
     expect(read('debian/linbo-patchless.docs')).not.toContain('packaging/README.md');
     expect(builder).toContain('mktemp -d /tmp/linbo-patchless-build.');
