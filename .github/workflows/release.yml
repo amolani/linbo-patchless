@@ -10,9 +10,9 @@ permissions:
 
 jobs:
   debian-package:
-    runs-on: ubuntu-latest
-    container: ubuntu:26.04
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -21,29 +21,67 @@ jobs:
         run: |
           apt-get update
           apt-get install --yes --no-install-recommends \
-            build-essential debhelper devscripts gh lintian nodejs npm rsync
+            build-essential ca-certificates curl debhelper devscripts \
+            gh lintian rsync xz-utils
+
+      - name: Prepare pinned linuxmuster.net 7.3 Node.js runtime
+        run: |
+          ./packaging/fetch-lmn73-runtime.sh
+          runtime_dir="$RUNNER_TEMP/linbo-patchless-runtime"
+          rm -rf -- "$runtime_dir"
+          mkdir -p "$runtime_dir"
+          tar -xJf packaging/runtime/node-v24.18.0-linux-x64.tar.xz \
+            -C "$runtime_dir" --strip-components=1 --no-same-owner
+          test "$("$runtime_dir/bin/node" --version)" = "v24.18.0"
+          echo "BUNDLED_NODE=$runtime_dir/bin/node" >> "$GITHUB_ENV"
+          echo "BUNDLED_NPM_CLI=$runtime_dir/lib/node_modules/npm/bin/npm-cli.js" \
+            >> "$GITHUB_ENV"
+          echo "$runtime_dir/bin" >> "$GITHUB_PATH"
 
       - name: Verify tag and package version
         run: |
-          app_version="$(node -p "require('./package.json').version")"
+          app_version="$("$BUNDLED_NODE" -p "require('./package.json').version")"
           test "$GITHUB_REF_NAME" = "v$app_version"
           test "$app_version" = "$(dpkg-parsechangelog -SVersion)"
+          test "$app_version" = "1.1.2+lm73.1"
 
-      - name: Run tests
+      - name: Run tests with bundled Node.js
         run: |
-          npm ci
-          npm run test:ci
+          "$BUNDLED_NODE" "$BUNDLED_NPM_CLI" ci
+          "$BUNDLED_NODE" "$BUNDLED_NPM_CLI" run test:ci
 
       - name: Build and inspect Debian package
         run: |
           ./scripts/build-deb.sh
-          app_version="$(node -p "require('./package.json').version")"
-          package="dist/linbo-patchless_${app_version}_all.deb"
+          app_version="$("$BUNDLED_NODE" -p "require('./package.json').version")"
+          package="dist/linbo-patchless_${app_version}_amd64.deb"
           test -f "$package"
           test "$(dpkg-deb -f "$package" Package)" = "linbo-patchless"
           test "v$(dpkg-deb -f "$package" Version)" = "$GITHUB_REF_NAME"
-          test "$(dpkg-deb -f "$package" Architecture)" = "all"
+          test "$(dpkg-deb -f "$package" Architecture)" = "amd64"
+          package_depends="$(dpkg-deb -f "$package" Depends)"
+          if grep -Eq '(^|, )[[:space:]]*(nodejs|7zip)([[:space:](,]|$)' \
+              <<< "$package_depends"; then
+            echo 'Package unexpectedly depends on the system Node.js or 7-Zip' >&2
+            exit 1
+          fi
           lintian --fail-on error "$package"
+
+          package_root="$(mktemp -d)"
+          dpkg-deb --extract "$package" "$package_root"
+          package_node="$package_root/usr/lib/linbo-patchless/runtime/node"
+          package_7zz="$package_root/usr/lib/linbo-patchless/runtime/7zz"
+          test "$("$package_node" --version)" = "v24.18.0"
+          "$package_7zz" i | grep -q '26.02'
+          "$package_node" scripts/sanitize-production-manifests.js \
+            "$package_root/usr/lib/linbo-patchless/node_modules" --check
+          test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/ssh2"
+          test ! -e "$package_root/usr/lib/linbo-patchless/src/services/ssh.service.js"
+          "$package_node" -e '
+            const app = require(process.argv[1]).createApp();
+            if (typeof app !== "function") process.exit(1);
+          ' "$package_root/usr/lib/linbo-patchless/src/index.js"
+
           checksum="$package.sha256"
           (cd dist && sha256sum "$(basename "$package")" > "$(basename "$checksum")")
           (cd dist && sha256sum --check "$(basename "$checksum")")
@@ -53,8 +91,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          app_version="$(node -p "require('./package.json').version")"
-          package="dist/linbo-patchless_${app_version}_all.deb"
+          app_version="$("$BUNDLED_NODE" -p "require('./package.json').version")"
+          package="dist/linbo-patchless_${app_version}_amd64.deb"
           test -f "$package"
           checksum="$package.sha256"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then

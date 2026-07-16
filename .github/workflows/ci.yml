@@ -15,23 +15,38 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
+      - name: Prepare pinned linuxmuster.net 7.3 Node.js runtime
+        run: |
+          ./packaging/fetch-lmn73-runtime.sh
+          runtime_dir="$RUNNER_TEMP/linbo-patchless-runtime"
+          rm -rf -- "$runtime_dir"
+          mkdir -p "$runtime_dir"
+          tar -xJf packaging/runtime/node-v24.18.0-linux-x64.tar.xz \
+            -C "$runtime_dir" --strip-components=1 --no-same-owner
+          test "$("$runtime_dir/bin/node" --version)" = "v24.18.0"
+          echo "BUNDLED_NODE=$runtime_dir/bin/node" >> "$GITHUB_ENV"
+          echo "BUNDLED_NPM_CLI=$runtime_dir/lib/node_modules/npm/bin/npm-cli.js" \
+            >> "$GITHUB_ENV"
+          echo "$runtime_dir/bin" >> "$GITHUB_PATH"
 
-      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-node-24.18.0-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install test dependencies with bundled Node.js
+        run: '"$BUNDLED_NODE" "$BUNDLED_NPM_CLI" ci'
 
       - name: Production dependency audit
-        run: npm audit --omit=dev --audit-level=high
+        run: '"$BUNDLED_NODE" "$BUNDLED_NPM_CLI" audit --omit=dev --audit-level=high'
 
       - name: Unit and API tests
-        run: npm run test:ci
+        run: '"$BUNDLED_NODE" "$BUNDLED_NPM_CLI" run test:ci'
 
       - name: Installer syntax
         run: bash -n install.sh
@@ -50,9 +65,9 @@ jobs:
 
   package:
     needs: test
-    runs-on: ubuntu-latest
-    container: ubuntu:26.04
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -60,7 +75,8 @@ jobs:
         run: |
           apt-get update
           apt-get install --yes --no-install-recommends \
-            build-essential debhelper devscripts lintian nodejs npm rsync
+            build-essential ca-certificates curl debhelper devscripts \
+            lintian rsync xz-utils
 
       - name: Validate Debian source package
         run: dpkg-source --build .
@@ -70,8 +86,21 @@ jobs:
 
       - name: Inspect Debian package
         run: |
-          package="$(find dist -maxdepth 1 -type f -name '*.deb' -print -quit)"
-          test -n "$package"
+          mapfile -t packages < <(
+            find dist -maxdepth 1 -type f \
+              -name 'linbo-patchless_*_amd64.deb' -print | sort
+          )
+          test "${#packages[@]}" -eq 1
+          package="${packages[0]}"
+          test "$(dpkg-deb -f "$package" Package)" = "linbo-patchless"
+          test "$(dpkg-deb -f "$package" Version)" = "1.1.2+lm73.1"
+          test "$(dpkg-deb -f "$package" Architecture)" = "amd64"
+          package_depends="$(dpkg-deb -f "$package" Depends)"
+          if grep -Eq '(^|, )[[:space:]]*(nodejs|7zip)([[:space:](,]|$)' \
+              <<< "$package_depends"; then
+            echo 'Package unexpectedly depends on the system Node.js or 7-Zip' >&2
+            exit 1
+          fi
           dpkg-deb --info "$package"
           dpkg-deb --contents "$package"
           lintian --fail-on error "$package"
@@ -85,7 +114,13 @@ jobs:
 
           test -f "$package_root/usr/lib/linbo-patchless/src/index.js"
           test ! -e "$package_root/usr/lib/linbo-patchless/package-lock.json"
-          node -e '
+          bundled_node="$package_root/usr/lib/linbo-patchless/runtime/node"
+          bundled_7zz="$package_root/usr/lib/linbo-patchless/runtime/7zz"
+          test -x "$bundled_node"
+          test -x "$bundled_7zz"
+          test "$("$bundled_node" --version)" = "v24.18.0"
+          "$bundled_7zz" i | grep -q '26.02'
+          "$bundled_node" -e '
             const pkg = require(process.argv[1]);
             if (pkg.devDependencies || pkg.scripts) process.exit(1);
           ' "$package_root/usr/lib/linbo-patchless/package.json"
@@ -93,7 +128,7 @@ jobs:
             -name 'THIRD-PARTY-NOTICES.txt*' -print -quit | grep -q .
           if find "$package_root/usr/lib/linbo-patchless" \
             -type f -name '*.node' -print -quit | grep -q .; then
-            echo 'Architecture-all package contains a native Node module' >&2
+            echo 'Package contains an unexpected native npm module' >&2
             exit 1
           fi
           if find "$package_root/usr/lib/linbo-patchless/node_modules" -type f \
@@ -147,14 +182,20 @@ jobs:
           test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/mime/src/build.js"
           test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/pino-pretty/coverage-map.js"
           test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/pino/index.html"
-          node scripts/sanitize-production-manifests.js \
+          test -f "$package_root/usr/share/doc/linbo-patchless/runtime/NODE-LICENSE.txt"
+          test -f "$package_root/usr/share/doc/linbo-patchless/runtime/7ZIP-LICENSE.txt"
+          test -f "$package_root/usr/share/doc/linbo-patchless/runtime/SOURCES.txt"
+          "$bundled_node" scripts/sanitize-production-manifests.js \
             "$package_root/usr/lib/linbo-patchless/node_modules" --check
-          node -e 'require(process.argv[1]); require(process.argv[2])' \
-            "$package_root/usr/lib/linbo-patchless/src/index.js" \
-            "$package_root/usr/lib/linbo-patchless/node_modules/ssh2"
+          test ! -e "$package_root/usr/lib/linbo-patchless/node_modules/ssh2"
+          test ! -e "$package_root/usr/lib/linbo-patchless/src/services/ssh.service.js"
+          "$bundled_node" -e '
+            const app = require(process.argv[1]).createApp();
+            if (typeof app !== "function") process.exit(1);
+          ' "$package_root/usr/lib/linbo-patchless/src/index.js"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linbo-patchless-deb
-          path: dist/*.deb
+          name: linbo-patchless-lmn73-amd64-deb
+          path: dist/*_amd64.deb
           if-no-files-found: error

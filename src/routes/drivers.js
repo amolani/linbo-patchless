@@ -13,11 +13,9 @@ const { z } = require('zod');
 
 
 const driversService = require('../services/drivers.service');
-const hwinfoScanner = require('../services/hwinfo-scanner.service');
 const serverHwinfo = require('../services/server-hwinfo.service');
 const logger = require('../lib/logger');
 const { upload: uploadLimiter } = require('../middleware/rate-limit');
-const { assertAllowedClientIp } = require('../lib/network');
 
 const ARCHIVE_REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -48,25 +46,9 @@ async function cleanupTemp(filePath) {
   }
 }
 
-function publicHwinfo(entry) {
-  if (!entry || typeof entry !== 'object') return entry;
-  const {
-    serial: _serial,
-    productSerial: _productSerial,
-    mac: _mac,
-    uuid: _uuid,
-    ...safe
-  } = entry;
-  return safe;
-}
-
 // =============================================================================
 // Zod Schemas
 // =============================================================================
-
-const createProfileSchema = z.object({
-  hostIp: z.string().ip({ version: 'v4' }),
-});
 
 const inventoryProfileSchema = z.object({
   hostname: z.string().min(1).max(128).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
@@ -89,79 +71,8 @@ const imageAssignSchema = z.object({
 // =============================================================================
 
 /**
- * @openapi
- * /drivers/create-profile:
- *   post:
- *     tags: [Drivers]
- *     summary: Create a driver profile from a LINBO client's DMI data via SSH
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [hostIp]
- *             properties:
- *               hostIp:
- *                 type: string
- *                 description: IPv4 address of the LINBO client
- *                 example: "10.0.0.100"
- *     responses:
- *       201: { description: Profile created successfully }
- *       200: { description: Profile already existed }
- *       400: { description: Invalid IP address or profile name }
- *       502: { description: SSH connection failed }
- *       504: { description: SSH timeout }
- */
-router.post(
-  '/create-profile',
-  async (req, res, next) => {
-    try {
-      const parsed = createProfileSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({
-          error: { code: 'INVALID_IP', message: 'Invalid host IP address', details: parsed.error.issues },
-        });
-      }
-
-      const { hostIp } = parsed.data;
-      const result = await driversService.createProfile(hostIp);
-      const status = result.created ? 201 : 200;
-      res.status(status).json({ data: result });
-    } catch (error) {
-      if (error.statusCode === 403) {
-        return res.status(403).json({
-          error: { code: error.code || 'SSH_TARGET_NOT_ALLOWED', message: error.message },
-        });
-      }
-      if (error.statusCode === 504 || error.code === 'SSH_TIMEOUT' || error.message === 'Command timeout') {
-        return res.status(504).json({
-          error: { code: 'SSH_TIMEOUT', message: `SSH timeout connecting to ${req.body.hostIp}` },
-        });
-      }
-      if (error.statusCode === 502) {
-        return res.status(502).json({
-          error: { code: error.code || 'SSH_FAILED', message: error.message },
-        });
-      }
-      if (error.message && (error.message.includes('SSH') || error.message.includes('Connection') || error.message.includes('ECONNREFUSED'))) {
-        return res.status(502).json({
-          error: { code: 'SSH_FAILED', message: `SSH connection to ${req.body.hostIp} failed` },
-        });
-      }
-      if (error.statusCode === 400) {
-        return res.status(400).json({
-          error: { code: 'INVALID_NAME', message: error.message },
-        });
-      }
-      next(error);
-    }
-  }
-);
-
-/**
- * Create a profile without live client access, using LINBO's server-side
- * <hostname>_hwinfo.gz inventory as the authoritative DMI source.
+ * Create a profile from LINBO's server-side <hostname>_hwinfo.gz inventory,
+ * which is the authoritative DMI source for Patchless.
  */
 router.post('/create-profile-from-inventory', async (req, res, next) => {
   try {
@@ -792,7 +703,7 @@ router.delete(
 );
 
 // =============================================================================
-// Hardware Info (file-based cache + live SSH)
+// Server-side LINBO hardware inventory
 // =============================================================================
 
 /**
@@ -815,104 +726,6 @@ router.get('/hwinfo/server', async (req, res, next) => {
     }));
     res.json({ data });
   } catch (error) {
-    next(error);
-  }
-});
-
-/**
- * @openapi
- * /drivers/hwinfo/all:
- *   get:
- *     tags: [Drivers]
- *     summary: Return all cached hardware info entries from file cache
- *     responses:
- *       200: { description: Array of cached hwinfo objects }
- */
-router.get('/hwinfo/all', async (req, res, next) => {
-  try {
-    const entries = await hwinfoScanner.getAllCachedHwinfo();
-    res.json({ data: entries.map(publicHwinfo) });
-  } catch (error) {
-    next(error);
-  }
-});
-
-/**
- * @openapi
- * /drivers/hwinfo/{ip}:
- *   get:
- *     tags: [Drivers]
- *     summary: Get hardware info from a LINBO client (cache-first, live SSH fallback)
- *     description: Returns cached hwinfo if available. Use ?refresh=true to force a live SSH scan.
- *     parameters:
- *       - in: path
- *         name: ip
- *         required: true
- *         schema: { type: string }
- *         description: IPv4 address of the LINBO client
- *         example: "10.0.0.100"
- *       - in: query
- *         name: refresh
- *         schema: { type: string, enum: ["true", "false"] }
- *         description: Set to "true" to bypass cache and perform a live SSH scan
- *     responses:
- *       200: { description: Hardware info object with cached flag }
- *       400: { description: Invalid IPv4 address }
- *       502: { description: SSH connection to client failed }
- */
-router.get('/hwinfo/:ip', async (req, res, next) => {
-  try {
-    const { ip } = req.params;
-    if (!z.string().ip({ version: 'v4' }).safeParse(ip).success) {
-      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid IPv4 address' } });
-    }
-    assertAllowedClientIp(ip);
-
-    const refresh = req.query.refresh === 'true';
-
-    // Try file cache first
-    if (!refresh) {
-      const cached = await hwinfoScanner.getCachedHwinfo(ip);
-      if (cached) {
-        return res.json({ data: { ...publicHwinfo(cached), cached: true } });
-      }
-    }
-
-    // Live SSH scan — read DMI data from client
-    const sshService = require('../services/ssh.service');
-    const dmiCmd = [
-      'cat /sys/class/dmi/id/sys_vendor 2>/dev/null',
-      'cat /sys/class/dmi/id/product_name 2>/dev/null',
-      'cat /sys/class/dmi/id/board_vendor 2>/dev/null',
-      'cat /sys/class/dmi/id/board_name 2>/dev/null',
-    ].join(' && echo "---" && ');
-
-    const result = await sshService.executeWithTimeout(ip, dmiCmd, 15000);
-    const parts = (result.stdout || '').split('---').map(s => s.trim());
-    const parsed = {
-      ip,
-      vendor: parts[0] || '',
-      product: parts[1] || '',
-      boardVendor: parts[2] || '',
-      boardName: parts[3] || '',
-      scannedAt: new Date().toISOString(),
-    };
-
-    // Save to file cache
-    await hwinfoScanner.saveHwinfo(ip, parsed);
-
-    res.json({ data: { ...parsed, cached: false } });
-  } catch (error) {
-    if (error.statusCode === 403) {
-      return res.status(403).json({
-        error: { code: error.code || 'SSH_TARGET_NOT_ALLOWED', message: error.message },
-      });
-    }
-    if (error.message?.includes('ECONNREFUSED') || error.message?.includes('ETIMEDOUT') || error.message?.includes('authentication') || error.message === 'Command timeout') {
-      return res.status(502).json({
-        error: { code: 'SSH_ERROR', message: `Cannot reach client ${req.params.ip}` },
-      });
-    }
     next(error);
   }
 });

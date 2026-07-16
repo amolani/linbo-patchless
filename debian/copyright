@@ -11,6 +11,11 @@ Comment:
  not become GPL-licensed. Their package metadata, original license files and a
  generated consolidated THIRD-PARTY-NOTICES.txt are shipped in the binary
  package under their respective upstream licenses.
+ .
+ The linuxmuster.net 7.3 binary package also includes pinned upstream Node.js
+ and 7-Zip Linux binaries. Their original license texts and exact source URLs
+ and SHA-256 checksums are installed below
+ /usr/share/doc/linbo-patchless/runtime/.
 
 License: GPL-3.0-only
  This program is free software: you can redistribute it and/or modify

@@ -4,8 +4,10 @@ node_modules/
 *.log
 coverage/
 dist/
+packaging/runtime/*.tar.xz
 debian/.debhelper/
 debian/.node-build/
+debian/.runtime-build/
 debian/linbo-patchless/
 debian/debhelper-build-stamp
 debian/files

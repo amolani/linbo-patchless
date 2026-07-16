@@ -18,16 +18,26 @@ INF-Treiber mit `pnputil` als `SYSTEM`.
 
 ## Schnellstart: installieren und nutzen
 
-Voraussetzung ist derzeit ein linuxmuster-7.4-Server auf Ubuntu 26.04 mit
+Unterstützt werden linuxmuster.net 7.3 auf Ubuntu 24.04 und linuxmuster.net
+7.4 auf Ubuntu 26.04, jeweils auf `amd64` und mit
 `linuxmuster-linbo7 >= 4.3.33-0`. Die fertige `.deb` liegt unter
 [GitHub Releases](https://github.com/amolani/linbo-patchless/releases/latest),
 nicht unter „Packages“ und nicht im Quellcode-ZIP. Sie wird direkt auf dem
-linuxmuster-Server mit APT installiert:
+linuxmuster-Server mit APT installiert. `apt update` ist wichtig, damit APT bei
+Bedarf gleichzeitig eine neuere offizielle LINBO-Version auswählen kann:
 
 ```bash
-sudo apt install ./linbo-patchless_1.1.1_all.deb
+sudo apt update
+apt-cache policy linuxmuster-linbo7
+sudo apt install ./linbo-patchless_1.1.2+lm73.1_amd64.deb
 systemctl status linbo-patchless --no-pager
 ```
+
+Ist auf einem 7.3-Server noch `linuxmuster-linbo7 < 4.3.33-0` installiert,
+aktualisiert APT dieses Paket aus dem bereits eingerichteten offiziellen
+linuxmuster.net-Repository, sofern dort eine passende Version angeboten wird.
+Die Abhängigkeit darf nicht mit `--force-depends` umgangen werden, weil erst
+LINBO 4.3.33 den benötigten nativen `.driverpostsync`-Hook bereitstellt.
 
 Bei einer frischen Installation erkennt das Paket die interne Server-IP und
 richtet den Dienst automatisch ein. Danach im Admin-Netz
@@ -72,9 +82,10 @@ installiert; Profile und Hostkonfiguration bleiben erhalten.
 ## Funktionsumfang
 
 - vorhandene LINBO-Inventare aus
-  `/var/log/linuxmuster/linbo/<hostname>_hwinfo.gz` als primäre Hardwarequelle
+  `/var/log/linuxmuster/linbo/<hostname>_hwinfo.gz` als einzige Hardwarequelle
 - DMI-, PCI- und USB-Erkennung samt Windows-Hardware-IDs
-- optionaler Live-SSH-Scan mit Zielnetz-Allowlist und gepinntem LINBO-Hostkey
+- keine direkte Verbindung von Patchless zu LINBO-Clients und keine
+  Schlüssel-Injektion in `linbofs`
 - Treiberprofile mit `match.conf`, Datei-Upload und ZIP-/7z-/EXE-Extraktion
 - mehrere Hardwareprofile pro Image mit DMI-Match vor dem großen Pakettransfer
 - Image-Zuweisung und automatische, atomische `.driverpostsync`-Generierung
@@ -97,9 +108,17 @@ Das Serverinventar wird von LINBO automatisch erzeugt, wenn im gemounteten
 Client-Cache noch kein `hwinfo.gz` liegt. Eine funktionierende Cache-Partition
 ist dafür Voraussetzung; ein lediglich in linuxmuster angelegter oder nur bis
 zur LINBO-Oberfläche gestarteter Client besitzt noch nicht zwingend ein
-Inventar. Deshalb zeigt die Oberfläche Alter und „veraltet“-Status an. Live-SSH
-ist für neue oder noch nicht initialisierte Clients ein bewusster Fallback,
-nicht der Standardweg.
+Inventar. Deshalb zeigt die Oberfläche Alter und „veraltet“-Status an. Ein
+direkter Ersatzscan gegen den Client steht bewusst nicht zur Verfügung: Ohne
+serverseitige Inventardatei kann Patchless kein Profil für den Client erzeugen.
+In diesem Fall muss zunächst die LINBO-Cache-Partition initialisiert und der
+Client erneut in LINBO gestartet werden, damit LINBO das Inventar auf den
+Server überträgt.
+
+Patchless öffnet im Normalbetrieb keine Verbindung zu LINBO-Clients. Es erzeugt
+keinen Client-SSH-Schlüssel, legt keinen Public Key unter `/root/.ssh` ab und
+verändert `linbofs` nicht. Der spätere Treibertransfer erfolgt ausschließlich
+durch den nativen LINBO-Hook über das vorhandene read-only-rsync-Modul.
 
 ## Was „patchless“ konkret bedeutet
 
@@ -134,33 +153,37 @@ konkreten Repository- und PR-Karte für das Upstreaming steht in
 
 ## Kompatibilität
 
-- `linuxmuster-linbo7 >= 4.3.33-0` stellt den nativen Hook bereit; serverseitig
-  geprüft ist derzeit LINBO/linuxmuster 7.4.5
-- Node.js 20 oder neuer
-- Ubuntu 26.04 für Host-Paket und Legacy-Installer
-- 7-Zip 25.01 oder neuer für 7z-/EXE-Pakete; ZIP wird intern verarbeitet
+- linuxmuster.net 7.3 auf Ubuntu 24.04 (`amd64`)
+- linuxmuster.net 7.4 auf Ubuntu 26.04 (`amd64`)
+- `linuxmuster-linbo7 >= 4.3.33-0` für den nativen
+  `<image>.driverpostsync`-Hook
+- private, ausschließlich von Patchless verwendete Node.js-Laufzeit
+  `24.18.0`
+- privater 7-Zip-Extractor `26.02` für 7z-/EXE-Pakete; ZIP wird zusätzlich
+  intern verarbeitet
 
-Ältere LINBO-Versionen gelten bis zur realen Testmatrix als experimentell. Die
-Host-Konfiguration warnt entsprechend, statt diese Kombination still als geprüft
-auszugeben. Der vollständige End-to-End-Ablauf ist auf
-linuxmuster/LINBO 7.4.5 mit einem Windows-Testclient vom Modell
-`LENOVO 21L4S00P00` bestätigt: „Sync + Start“, Ausführung als `SYSTEM`,
-Treiberübernahme mit `pnputil`, Entfernen des einmaligen Batches und ein
-abschließender Tasklauf mit `LastTaskResult : 0`. Ubuntu 22.04/24.04 werden
-derzeit nicht angeboten, weil ihre Standardpakete keine hinreichend neue
-7-Zip-Version bereitstellen.
+Node.js und 7-Zip liegen paketintern unter
+`/usr/lib/linbo-patchless/runtime/`. Das Paket ersetzt weder Ubuntus
+`/usr/bin/node` noch dessen `7zip`-Paket und benötigt auf dem Zielserver kein
+NodeSource- oder anderes Fremd-Repository. Dadurch kann auf Ubuntu 24.04 die
+von Noble gelieferte Systemversion unverändert bleiben.
 
-[linuxmuster.net 7.3 basiert offiziell auf Ubuntu 24.04 und LINBO
-4.3](https://docs.linuxmuster.net/de/latest/about/what-is-new.html). Der
-Patchless-Hook ist grundsätzlich ab `linuxmuster-linbo7 4.3.33-0` nutzbar, das
-aktuelle `.deb` ist dort aber bewusst noch nicht installierbar: Ubuntu 24.04
-liefert standardmäßig nur [Node.js
-18](https://packages.ubuntu.com/noble/nodejs) und [7-Zip
-23.01](https://packages.ubuntu.com/noble/7zip). Beides unterschreitet die für
-diesen Dienst festgelegte Laufzeit- bzw. Sicherheitsgrenze. Eine 7.3-Freigabe
-benötigt deshalb einen gepflegten Paketweg für neuere Abhängigkeiten und einen
-realen End-to-End-Test; nur die Betriebssystemprüfung zu entfernen wäre keine
-saubere Unterstützung.
+Auf einem 7.3-System mit älterem LINBO zeigt
+`apt-cache policy linuxmuster-linbo7` die installierte und die aus den
+offiziellen linuxmuster.net-Paketquellen verfügbare Version. Bei der
+Patchless-Installation aktualisiert APT LINBO automatisch, wenn der
+konfigurierte Kandidat mindestens `4.3.33-0` ist. Gibt es keinen passenden
+Kandidaten, müssen zuerst die offiziellen linuxmuster.net-Paketquellen bzw. der
+7.3-Paketstand aktualisiert werden; eine erzwungene Installation ist nicht
+unterstützt.
+
+Der vollständige End-to-End-Ablauf ist auf linuxmuster/LINBO 7.4.5 mit einem
+Windows-Testclient vom Modell `LENOVO 21L4S00P00` bestätigt: „Sync + Start“,
+Ausführung als `SYSTEM`, Treiberübernahme mit `pnputil`, Entfernen des
+einmaligen Batches und ein abschließender Tasklauf mit
+`LastTaskResult : 0`. Das Paket `1.1.2+lm73.1` ergänzt dafür den
+Ubuntu-24.04-/linuxmuster-7.3-Paketpfad, ohne die sicherheitsrelevanten
+Laufzeitversionen abzusenken.
 
 Der reale Pfad und Hook-Ablauf wurden zunächst auf einem frischen
 linuxmuster-/LINBO-7.4.5-Server auf Ubuntu 26.04 geprüft und anschließend im
@@ -184,23 +207,34 @@ ausgeführt, sondern mit APT installiert, damit alle Systemabhängigkeiten
 aufgelöst werden:
 
 ```bash
-sudo apt install ./linbo-patchless_1.1.1_all.deb
+sudo apt update
+apt-cache policy linuxmuster-linbo7
+sudo apt install ./linbo-patchless_1.1.2+lm73.1_amd64.deb
 ```
 
-Das Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten und
-benötigt während `postinst` keinen Zugriff auf npm. Es:
+Das `amd64`-Paket enthält die bereits gebauten produktiven Node-Abhängigkeiten,
+Node.js `24.18.0` und 7-Zip `26.02`. Es benötigt während der Installation
+weder Zugriff auf npm noch ein zusätzliches APT-Repository. Die privaten
+Programme werden nur für Patchless unter `/usr/lib/linbo-patchless/runtime/`
+installiert und überschreiben keine Ubuntu-Systempakete. Das Paket:
 
-- installiert die benötigten Systempakete einschließlich `7zz` und
-  `innoextract` über deklarierte Paketabhängigkeiten,
-- erstellt einen eigenen Ed25519-Client-Key,
-- übernimmt dessen Public Key mit `update-linbofs` in den LINBO-Client und
-  verifiziert das Key-Material anschließend direkt in `/srv/linbo/linbofs64`,
-- pinnt den gemeinsamen Ed25519-Dropbear-Hostkey der LINBO-Clients,
+- installiert die übrigen Systemabhängigkeiten wie `innoextract` über
+  deklarierte Paketabhängigkeiten,
+- prüft Ubuntu 24.04 oder 26.04 sowie
+  `linuxmuster-linbo7 >= 4.3.33-0`,
+- verwendet ausschließlich die mitgelieferten, fest versionierten
+  Node.js- und 7-Zip-Programme,
+- liest Hardware ausschließlich aus den von LINBO serverseitig abgelegten
+  Inventardateien,
+- verbindet sich nicht mit LINBO-Clients, erzeugt keine Client-Schlüssel und
+  injiziert keine Schlüssel in `linbofs`,
 - richtet Benutzer, Konfiguration, Rechte, ACLs und den systemd-Dienst ein,
-- behält Konfiguration und Schlüssel bei Paketupdates bei.
+- behält Konfiguration und Treiberprofile bei Paketupdates bei.
 
-`install.sh` bleibt vorerst als Entwicklungs- und Migrationsweg bestehen. Für
-reproduzierbare Servertests und Updates soll das `.deb` verwendet werden.
+`install.sh` bleibt vorerst als Entwicklungs- und Migrationsweg für Ubuntu
+26.04 bestehen. Auf linuxmuster 7.3/Ubuntu 24.04 muss das hier beschriebene
+`.deb` verwendet werden. Für reproduzierbare Servertests und Updates ist das
+Paket auch auf 7.4 der bevorzugte Weg.
 Beim Wechsel entfernt die Paketkonfiguration ausschließlich die eindeutig
 erkannte alte systemd-Unit aus `/etc/systemd/system`, damit diese den
 Paketdienst nicht überschreibt. Eine unbekannte lokale Unit wird nicht gelöscht,
@@ -223,8 +257,12 @@ Administrationszugriff ein SSH-Tunnel:
 ssh -L 3001:127.0.0.1:3001 root@<server>
 ```
 
-Danach ist die Oberfläche lokal unter `http://127.0.0.1:3001/` erreichbar. Für
-den dauerhaften Mehrbenutzerbetrieb ist ein HTTPS-Reverse-Proxy vorgesehen;
+Danach ist die Oberfläche lokal unter `http://127.0.0.1:3001/` erreichbar.
+Dieser Tunnel transportiert ausschließlich den administrativen HTTP-Zugriff
+zwischen Arbeitsplatz und Server. Er ist kein Patchless-Zugriff auf
+LINBO-Clients und ersetzt kein Hardwareinventar.
+
+Für den dauerhaften Mehrbenutzerbetrieb ist ein HTTPS-Reverse-Proxy vorgesehen;
 eine gehärtete Vorlage steht in
 [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md). Da Patchless selbst keine
 Benutzeranmeldung besitzt, muss dieser Proxy Administratoren authentifizieren.
@@ -340,10 +378,11 @@ von 1 bis 8 GiB abgesenkt werden. Für den atomischen, rückrollbaren Import pr�
 Patchless vorab den freien Speicher und benötigt ungefähr das Doppelte der
 entpackten Größe, die Größe des vorhandenen Profils und 512 MiB Reserve.
 
-Der dabei intern verwendete Host ist nur eine Hardwareprobe: Sein Hostname wird
-nicht im Profil gespeichert. Patchless übernimmt ausschließlich DMI-Hersteller
-und -Modell. Nach der Zuweisung zu einem LINBO-Image wird das Profil automatisch
-auf beliebig vielen Clients dieses Images mit passender Hardware berücksichtigt.
+Der beim Anlegen gewählte Inventareintrag dient nur als DMI-Quelle: Sein
+Hostname wird nicht im Profil gespeichert. Patchless übernimmt ausschließlich
+DMI-Hersteller und -Modell. Nach der Zuweisung zu einem LINBO-Image wird das
+Profil automatisch auf beliebig vielen Clients dieses Images mit passender
+Hardware berücksichtigt.
 Die Oberfläche gruppiert beispielsweise
 87 exakt gleiche DMI-Werte zu einem Eintrag
 `Dell Inc. · Latitude 5520 — 87 Inventare`. Diese Zahl ist eine Orientierung,
@@ -394,11 +433,10 @@ Remote-Proxy muss den Zugriff authentifizieren.
 | Methode | Pfad | Zweck |
 |---|---|---|
 | `GET` | `/health/live` | reine Prozess-Liveness |
-| `GET` | `/health` | Readiness mit Pfad-, qcow2-Verzeichnis- und SSH-Prüfung |
+| `GET` | `/health` | Readiness mit Pfad-, Inventar- und qcow2-Verzeichnis-Prüfung |
 | `GET` | `/api/v1/drivers/hwinfo/server` | vorhandene LINBO-Serverinventare |
 | `GET` | `/api/v1/drivers/hwinfo/server?details=true` | Inventare einschließlich PCI-/USB-Details |
 | `POST` | `/api/v1/drivers/create-profile-from-inventory` | Profil aus `{ "hostname": "..." }` |
-| `POST` | `/api/v1/drivers/create-profile` | Live-SSH-Fallback aus `{ "hostIp": "..." }` |
 | `GET` | `/api/v1/drivers/profiles` | Profile auflisten |
 | `GET/DELETE` | `/api/v1/drivers/profiles/:name` | Profil lesen/löschen |
 | `GET/PUT` | `/api/v1/drivers/profiles/:name/match-conf` | Matching lesen/ändern |
@@ -433,8 +471,6 @@ Besonders wichtig:
 | `LINBO_HWINFO_DIR` | `/var/log/linuxmuster/linbo` |
 | `LINBO_DEVICES_CSV` | Sophomorix-Hostzuordnung |
 | `HWINFO_STALE_HOURS` | Inventaralter bis Warnung, Standard 168 |
-| `SSH_ALLOWED_CIDRS` | erlaubte Zielnetze für privilegierte Live-Scans |
-| `SSH_STRICT_HOST_KEY` | standardmäßig strikt; Installer setzt Fingerprint |
 | `PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB` | maximales entpacktes Archiv, ganzzahlig 1–8 GiB; Standard 8 |
 | `SEVEN_ZIP_BIN` | automatisch erkanntes `7zz` oder `7z`, mindestens 25.01 |
 
@@ -478,7 +514,7 @@ zukünftigen Offline-DISM-Workflow; sie sind kein geeigneter Patchless-Fall.
 Der Container in `docker-compose.yml` bindet Port 3001 standardmäßig nur an
 `127.0.0.1` und ist für Entwicklung und API-Tests gedacht.
 Er ersetzt keine Installation auf dem linuxmuster-Server, solange die realen
-LINBO-Pfade, Inventare und Schlüssel nicht gezielt eingebunden werden.
+LINBO-Pfade und Serverinventare nicht gezielt eingebunden werden.
 
 ## Entwicklung
 

@@ -1,10 +1,11 @@
 # Technische Architektur, Ablauf und Upstream-Integrationsplan
 
-> **Stand:** 15. Juli 2026
+> **Stand:** 16. Juli 2026
 >
-> **Dokumentierter Ist-Stand:** LINBO Patchless 1.1.1
+> **Dokumentierter Ist-Stand:** LINBO Patchless 1.1.2+lm73.1
 >
-> **Referenzsystem:** linuxmuster.net/LINBO 7.4.5 auf Ubuntu 26.04
+> **Referenzsysteme:** linuxmuster.net 7.4/LINBO 7.4.5 auf Ubuntu 26.04
+> sowie der Paketpfad für linuxmuster.net 7.3 auf Ubuntu 24.04
 >
 > **Zweck:** technische Grundlage für Review, Upstream-Abstimmung und
 > aufeinander aufbauende Pull Requests in die linuxmuster-Repositories
@@ -93,7 +94,7 @@ flowchart LR
 
 | Bereich | Aufgabe des heutigen Dienstes | Kein Bestandteil des Dienstes |
 |---|---|---|
-| Inventar | vorhandene LINBO-Inventare auswerten; optional DMI live per SSH lesen | Clients in Sophomorix anlegen oder `devices.csv` ändern |
+| Inventar | vorhandene LINBO-Inventare aus `*_hwinfo.gz` und `devices.csv` auswerten | Clients live abfragen, in Sophomorix anlegen oder `devices.csv` ändern |
 | Profile | DMI-Regeln, Treiberpayload und Image-Zuordnung verwalten | feste Liste von 400 einzelnen Hosts pflegen |
 | Pakete | ZIP, 7z und geeignete EXE-Dateien sicher entpacken | OEM-Setup-Programme ausführen |
 | LINBO | `.driverpostsync` für jedes Image erzeugen und aktuell halten | selbst „Sync + Start“ auslösen oder Daten als Proxy übertragen |
@@ -113,7 +114,7 @@ passen.
 
 ```mermaid
 flowchart TD
-    P0["Phase 0 – einmalige Paketinstallation<br/>Dienst, Rechte, Schlüssel, linbofs"]
+    P0["Phase 0 – einmalige Paketinstallation<br/>Dienst, Rechte, private Laufzeiten"]
     P1["Phase 1 – Verwaltung<br/>Inventar, Profile, Archive, Image-Zuordnung"]
     P2["Phase 2 – LINBO Sync<br/>Match und selektiver Dateitransfer"]
     P3["Phase 3 – Windows-Start<br/>pnputil als SYSTEM"]
@@ -132,15 +133,21 @@ flowchart TD
 Das `.deb` installiert eine native Node-Anwendung mit systemd. Es wird **kein
 Container** erzeugt. Der Paketkonfigurator erledigt unter anderem:
 
-1. Betriebssystem- und Abhängigkeitsprüfung,
+1. Prüfung von Ubuntu 24.04/26.04 und `linuxmuster-linbo7 >= 4.3.33-0`,
 2. Anlage des unprivilegierten Benutzers `linbo-patchless`,
-3. Anlage und Absicherung der Konfigurations- und Datenverzeichnisse,
-4. Erzeugung eines eigenen Ed25519-Schlüssels für den optionalen Live-Scan,
-5. Einbettung des öffentlichen Schlüssels in `linbofs64` über
-   `update-linbofs`,
-6. Ermittlung und Pinning des LINBO-Dropbear-Hostkeys,
-7. Erkennung der internen Server-IP,
-8. Einrichtung und Start des systemd-Dienstes.
+3. Anlage und Absicherung des Konfigurationsverzeichnisses und der
+   Treiberablage,
+4. Prüfung der paketinternen Laufzeiten Node.js 24.18.0 und 7-Zip 26.02,
+5. read-only-Zugriff auf LINBO-Inventare und gezielte Schreibrechte für
+   Profile und Image-Hooks,
+6. Erkennung der internen Server-IP,
+7. Einrichtung und Start des systemd-Dienstes.
+
+Eine frische Installation erzeugt **keinen** Client-Schlüssel und verändert
+`linbofs64` nicht. Nur ein Upgrade von einer Version bis einschließlich 1.1.1
+kann einmalig den damals eingebetteten, eindeutig als Patchless-eigen
+verifizierten Public Key entfernen und anschließend `linbofs64` neu bauen.
+Diese Migration widerruft Altzugriff; sie ist keine Laufzeitfunktion.
 
 ```mermaid
 sequenceDiagram
@@ -149,17 +156,23 @@ sequenceDiagram
     participant APT
     participant Postinst as Paketkonfigurator
     participant FS as Server-Dateisystem
-    participant Linbofs as update-linbofs
+    participant Runtime as paketinterne Laufzeiten
+    participant Linbofs as linbofs64
     participant Systemd
 
     Admin->>APT: apt install ./linbo-patchless_*.deb
     APT->>Postinst: postinst / configure-host
-    Postinst->>Postinst: Ubuntu, LINBO, Node und 7-Zip prüfen
-    Postinst->>FS: Benutzer, Gruppen, Verzeichnisse und ACLs anlegen
-    Postinst->>FS: dediziertes SSH-Schlüsselpaar erzeugen
-    Postinst->>Linbofs: Public Key in linbofs64 übernehmen
-    Linbofs-->>Postinst: neues linbofs64
-    Postinst->>Postinst: Key im Image und Hostkey-Pin verifizieren
+    Postinst->>Postinst: Ubuntu und LINBO-Version prüfen
+    Postinst->>Runtime: Node 24.18.0 und 7-Zip 26.02 verifizieren
+    Postinst->>FS: Benutzer, Verzeichnisse und ACLs anlegen
+    alt Upgrade mit sicher identifiziertem Legacy-Key
+        Postinst->>FS: alten Patchless-Public-Key entfernen
+        Postinst->>Linbofs: einmalig update-linbofs ausführen
+        Linbofs-->>Postinst: Altzugriff widerrufen
+        Postinst->>FS: altes Keymaterial und Live-Cache löschen
+    else Frische Installation
+        Note over Postinst,Linbofs: kein Client-Key und keine Änderung an linbofs64
+    end
     Postinst->>FS: /etc/linbo-patchless/env schreiben
     Postinst->>Systemd: enable und restart
     Systemd-->>Admin: Dienst aktiv oder Installationsfehler
@@ -194,13 +207,11 @@ flowchart TB
         Routes["routes/drivers.js<br/>REST und Uploadannahme"]
         DriverSvc["drivers.service.js<br/>Domänenlogik und Hook-Generator"]
         InvSvc["server-hwinfo.service.js<br/>serverseitiges Inventar"]
-        SSHSvc["ssh.service.js<br/>optionaler Live-Scan"]
         Atomic["atomic-write.js und Pfadvalidatoren"]
     end
 
     subgraph ServerState["Persistenter Serverzustand"]
         Config["/etc/linbo-patchless"]
-        Runtime["/var/lib/linbo-patchless"]
         Drivers["/srv/linbo/drivers"]
         ImageDirs["/srv/linbo/images/*"]
         LinboInv["/var/log/linuxmuster/linbo"]
@@ -211,11 +222,8 @@ flowchart TB
     Index --> Routes
     Routes --> DriverSvc
     Routes --> InvSvc
-    Routes --> SSHSvc
     DriverSvc --> Atomic
     Index --> Config
-    SSHSvc --> Config
-    SSHSvc --> Runtime
     InvSvc --> LinboInv
     InvSvc --> Devices
     DriverSvc --> Drivers
@@ -230,24 +238,25 @@ flowchart TB
 | [`src/routes/drivers.js`](../src/routes/drivers.js) | Requestvalidierung, REST-Routen, Multipart-Annahme, HTTP-Fehlercodes |
 | [`src/services/drivers.service.js`](../src/services/drivers.service.js) | Profile, Matches, Archive, Image-Zuordnung, Hook-Erzeugung, Transaktionen und Recovery |
 | [`src/services/server-hwinfo.service.js`](../src/services/server-hwinfo.service.js) | `*_hwinfo.gz` und `devices.csv` sicher lesen und zusammenführen |
-| [`src/services/hwinfo-scanner.service.js`](../src/services/hwinfo-scanner.service.js) | privaten Cache für optionale Live-Scans verwalten |
-| [`src/services/ssh.service.js`](../src/services/ssh.service.js) | gehärtete SSH-Verbindung zum LINBO-Client auf Port 2222 |
 | [`src/lib/driver-path.js`](../src/lib/driver-path.js) | Pfadgrenzen, Windows-Namensregeln und Größenlimits |
 | [`src/lib/atomic-write.js`](../src/lib/atomic-write.js) | dauerhafte atomische Dateiänderung: schreiben, `datasync`, `rename`, Verzeichnis-`fsync` |
 | [`windows/Install-LinboPatchlessTask.ps1`](../windows/Install-LinboPatchlessTask.ps1) | einmalige Registrierung des generischen Windows-SYSTEM-Executors |
 
-### Persistente Pfade
+### Relevante Deployment- und Datenpfade
 
 ```text
-/etc/linbo-patchless/
-├── env                              # Betriebsparameter
-├── client_key                       # privater Key für optionalen Live-Scan
-├── client_key.pub
-└── client-key-linbofs.sha256        # Nachweis des eingebetteten Keys
+/usr/lib/linbo-patchless/
+├── runtime/node                     # private Node.js-Laufzeit
+└── runtime/7zz                      # privater Archiv-Extractor
 
-/var/lib/linbo-patchless/
-└── hwinfo/
-    └── <ip>.json                    # privater Live-Scan-Cache
+/etc/linbo-patchless/
+└── env                              # Betriebsparameter
+
+/var/log/linuxmuster/linbo/
+└── <hostname>_hwinfo.gz             # read-only Inventarquelle
+
+/etc/linuxmuster/sophomorix/default-school/
+└── devices.csv                      # read-only Hostmetadaten
 
 /srv/linbo/drivers/
 └── <profil>/
@@ -269,14 +278,14 @@ temporäre Verzeichnisse und Namespace-Einschränkungen. Über gezielte
 Schreibpfade beziehungsweise ACLs darf der Benutzer dennoch:
 
 - `/srv/linbo/drivers` verwalten,
-- in den vorhandenen Image-Verzeichnissen Hooks schreiben,
-- den privaten Live-Scan-Cache schreiben,
-- den privaten SSH-Schlüssel lesen.
+- in den vorhandenen Image-Verzeichnissen Hooks schreiben.
 
-Das ist deutlich besser als ein Root-Webdienst, konzentriert aber weiterhin
-drei sensible Fähigkeiten in einem Prozess: root-fähiger LINBO-Client-Key,
-Treiberpayload-Schreibrecht und Image-Verzeichnis-Schreibrecht. Für die
-Upstream-Architektur ist eine weitere Privilegientrennung sinnvoll.
+LINBO-Inventare unter `/var/log/linuxmuster/linbo` und `devices.csv` werden
+nur gelesen. Der Dienst besitzt keine Client-Zugangsdaten und baut keine
+Verbindung zu LINBO-Clients auf. Sensibel bleiben das
+Treiberpayload-Schreibrecht und das Schreibrecht in Image-Verzeichnissen; für
+die Upstream-Architektur ist deshalb eine Trennung von Archivverarbeitung und
+Hook-Publisher weiterhin sinnvoll.
 
 ---
 
@@ -308,6 +317,11 @@ Ein Reconciliation-Fehler verhindert das Lauschen derzeit nicht vollständig.
 Der Prozess kann laufen, während `/health` mit HTTP 503 den Zustand
 `degraded` meldet. `/health/live` beantwortet dagegen nur die Frage, ob der
 Prozess lebt. Für Monitoring sind beide Prüfungen nötig.
+
+Die Readiness prüft insbesondere Treiberablage, vorhandene
+Image-Verzeichnisse, den Startup-Abgleich und – sofern nicht ausdrücklich
+deaktiviert – die Lesbarkeit des serverseitigen LINBO-Inventars. Sie prüft
+keine Erreichbarkeit von Clients.
 
 ```text
 Liveness  /health/live  → Läuft der HTTP-Prozess?
@@ -405,7 +419,7 @@ einem Schema-PR entweder verboten oder ausdrücklich definiert werden.
 
 ## 7. Inventar und Profilerzeugung
 
-### Bevorzugter, rein serverseitiger Weg
+### Ausschließlicher, rein serverseitiger Weg
 
 LINBO legt Hardwareinformationen auf dem Server ab. Patchless kombiniert:
 
@@ -450,32 +464,40 @@ Sicherheits- und Robustheitsgrenzen des Readers:
 - Inventare werden standardmäßig nach 168 Stunden als veraltet markiert,
 - MAC, UUID und Seriennummer werden nicht über die öffentliche Route geliefert.
 
-### Optionaler Live-SSH-Fallback
+### Vertrag für neue oder noch nicht inventarisierte Clients
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Admin
-    participant API
-    participant Guard as CIDR- und Hostkey-Prüfung
-    participant Dropbear as LINBO-Dropbear Port 2222
-    participant DMI as /sys/class/dmi/id
-    participant Cache as /var/lib/linbo-patchless/hwinfo
+    participant LMN as linuxmuster/Sophomorix
+    participant Client as Client in LINBO
+    participant Inventory as Serverinventar
+    participant API as Patchless-API
+    participant Profile as Hardwareprofil
 
-    Admin->>API: Profil für Client-IP anlegen
-    API->>Guard: IPv4 und erlaubtes Zielnetz prüfen
-    Guard->>Dropbear: SSH root mit dediziertem Key
-    Dropbear-->>Guard: gepinnten Ed25519-Hostkey präsentieren
-    Guard->>DMI: sys_vendor und product_name lesen
-    DMI-->>API: DMI-Werte
-    API->>Cache: privaten JSON-Cache mit Modus 0600 schreiben
-    API-->>Admin: Profilname und match.conf
+    Admin->>LMN: Client regulär anlegen
+    Client->>Client: LINBO mit funktionierender Cache-Partition starten
+    Client->>Inventory: hwinfo.gz über vorhandenen LINBO-Weg übertragen
+    Admin->>API: Inventarliste neu laden
+    API->>Inventory: *_hwinfo.gz und devices.csv read-only lesen
+    alt vollständige DMI-Werte vorhanden
+        Admin->>API: Profil für hostname erzeugen
+        API->>Profile: match.conf aus vendor + product schreiben
+        API-->>Admin: Profil erstellt oder bereits vorhanden
+    else Inventar fehlt oder ist unvollständig
+        API-->>Admin: 404 INVENTORY_NOT_FOUND oder 422 DMI_NOT_AVAILABLE
+        Note over Admin,Client: Client erneut korrekt inventarisieren; kein Live-Zugriff
+    end
 ```
 
-Der Live-Weg ist ein Fallback für noch nicht inventarisierte Geräte. Er ist
-nicht nötig, wenn das Serverinventar vorhanden ist. Für eine Upstream-Lösung
-sollte der read-only Inventarweg der Standard bleiben; ein root-fähiger
-Client-Key vergrößert die Vertrauensfläche erheblich.
+Die API akzeptiert für die Profilerzeugung einen Inventar-`hostname`, keine
+Client-IP. Fehlt ein Inventar, wird nicht auf den Client ausgewichen. Der
+unterstützte Weg ist, den Client regulär durch LINBO inventarisieren zu lassen
+und anschließend die serverseitige Liste neu zu laden. Dadurch benötigt der
+Dienst weder Client-Zugangsdaten noch einen privaten IP-basierten
+Zwischenspeicher. Alle Hardwareprofile bleiben aus einem prüfbaren,
+serverseitigen Datenbestand reproduzierbar.
 
 ---
 
@@ -955,7 +977,8 @@ SYSTEM-Task korrekt vorbereitet ist, entfernt der Hook alte RunOnce-Einträge.
 | Fehlerpunkt | Aktuelles Verhalten | Verhindert |
 |---|---|---|
 | kaputtes einzelnes Serverinventar | Inventar überspringen, Rest weiter anzeigen | Ausfall der gesamten Clientliste |
-| Live-SSH-Ziel außerhalb Allowlist | Request mit 403 ablehnen | beliebige SSH-Ziele/SSRF |
+| Inventar für Host fehlt | Profilerzeugung mit 404 ablehnen | erfundene oder nicht belegte Hardwareprofile |
+| Inventar enthält keine vollständigen DMI-Werte | Profilerzeugung mit 422 ablehnen | zu breite oder leere Matchregeln |
 | ungültige `match.conf` | Profil fail-closed überspringen | breites versehentliches Matching |
 | Metadata-rsync schlägt fehl | gecachte letzte Matchdatei verwenden, Fehler protokollieren | unnötiger Komplettausfall bei kurzer Serverstörung |
 | Payload-rsync schlägt fehl | Last-known-good-Payload behalten | Einsatz eines halben Pakets |
@@ -999,7 +1022,7 @@ flowchart LR
     AdminNet["Adminnetz"]
     HTTP["Patchless HTTP<br/>keine eigene Anmeldung"]
     ServiceUser["unprivilegierter Dienst"]
-    SSHKey["Client-root-SSH-Key"]
+    Inventory["LINBO-Inventare<br/>read-only"]
     LinboData["/srv/linbo Schreibrechte"]
     Rsync["LINBO Read-only-rsync"]
     LinboClient["LINBO-Client"]
@@ -1010,7 +1033,7 @@ flowchart LR
     School -. "nicht als Adminoberfläche freigeben" .-> HTTP
     AdminNet --> HTTP
     HTTP --> ServiceUser
-    ServiceUser --> SSHKey
+    ServiceUser --> Inventory
     ServiceUser --> LinboData
     LinboData --> Rsync
     Rsync --> LinboClient
@@ -1028,7 +1051,7 @@ verändern.
 | Verbindung | Initiator | Ziel | Erforderlich? |
 |---|---|---|---|
 | HTTP auf Port 3001 | Adminbrowser oder lokales `curl` | Patchless-Control-Plane | ja für Verwaltung; nicht während eines bereits vorbereiteten Client-Syncs |
-| SSH auf Port 2222 | Patchless-Dienst | LINBO-Dropbear des Clients | nur für den optionalen Live-Scan |
+| read-only-Dateizugriff | Patchless-Dienst | `*_hwinfo.gz` und `devices.csv` auf demselben Server | ja für Inventar und Profilerzeugung |
 | LINBO-rsync-Modul `linbo` | LINBO-Client | vorhandener rsync-Dienst des Servers | ja für Match- und Payloadtransfer |
 | Netzwerkzugriff aus Windows | keiner | keiner | für die Patchless-Installation nicht erforderlich; Payload liegt schon lokal |
 
@@ -1037,6 +1060,12 @@ Deshalb gilt im Ist-Betrieb:
 - Port 3001 nur aus einem Adminnetz erreichbar machen, **oder**
 - an `127.0.0.1` binden und ausschließlich lokal/headless arbeiten, **oder**
 - einen authentifizierenden Reverse-Proxy davor setzen.
+
+Ein administrativer Tunnel wie
+`ssh -L 3001:127.0.0.1:3001 root@<server>` ist ausschließlich ein
+Zugriffsweg vom Adminrechner zur serverseitigen Weboberfläche. Der
+Patchless-Dienst baut dabei selbst keine SSH-Verbindung auf, und der Tunnel
+erteilt keinem LINBO-Client Zugriff.
 
 Für Upstream sollte die vorhandene linuxmuster-Authentifizierung und
 Rollenprüfung verwendet werden; eine zweite, projektspezifische Benutzer- oder
@@ -1287,7 +1316,7 @@ keine zweite öffentliche, unautorisierte API dauerhaft etablieren.
 
 ### Zielbranches für die erste 7.4-Integration
 
-Stand 15. Juli 2026 ergeben sich aus den offiziellen Repositories folgende
+Stand 16. Juli 2026 ergeben sich aus den offiziellen Repositories folgende
 Baselines. Vor dem tatsächlichen Öffnen eines PRs sollte der Zielbranch noch
 einmal mit den Maintainern bestätigt werden.
 
@@ -1581,29 +1610,33 @@ flowchart LR
     Hook["LINBO-Hook-Support<br/>>= 4.3.33-0"]
     LMN73["linuxmuster 7.3<br/>Ubuntu 24.04"]
     LMN74["linuxmuster 7.4<br/>Ubuntu 26.04"]
-    Deb["aktuelles Patchless .deb 1.1.1"]
+    Deb["Patchless .deb<br/>1.1.2+lm73.1 amd64"]
+    Node["private Node.js-Laufzeit<br/>24.18.0"]
+    SevenZip["privater 7-Zip-Extractor<br/>26.02"]
 
     Hook --> LMN73
     Hook --> LMN74
-    Deb -->|"freigegeben und geprüft"| LMN74
-    Deb -. "Installationssperre<br/>Node/7-Zip/Testmatrix" .-> LMN73
+    Node --> Deb
+    SevenZip --> Deb
+    Deb -->|"Installationspfad unterstützt"| LMN73
+    Deb -->|"Installationspfad unterstützt"| LMN74
 ```
 
 Der `.driverpostsync`-Mechanismus ist seit `linuxmuster-linbo7 4.3.33-0`
-vorhanden und damit grundsätzlich auch in der 7.3-Linie nutzbar. Das aktuelle
-Patchless-Paket unterstützt 7.3 trotzdem **nicht**, weil der
-Paketkonfigurator Ubuntu 26.04 verlangt und die Standardversionen von Node.js
-und 7-Zip in Ubuntu 24.04 unter den festgelegten Laufzeit-/Sicherheitsgrenzen
-liegen.
+vorhanden. Version 1.1.2+lm73.1 akzeptiert deshalb Ubuntu 24.04 und 26.04,
+verlangt weiterhin `linuxmuster-linbo7 >= 4.3.33-0` und ist als
+`Architecture: amd64` gebaut. Node.js und der 7-Zip-Extractor werden
+versionsfest unter `/usr/lib/linbo-patchless/runtime` mitgeliefert. Die
+Installation ersetzt weder `/usr/bin/node` noch die Distributionspakete und
+benötigt kein NodeSource- oder anderes Drittanbieter-Repository.
 
-Für eine ehrliche 7.3-Freigabe braucht es:
-
-1. gepflegte Abhängigkeiten für Node >= 20 und 7-Zip >= 25.01 oder eine native
-   Portierung ohne diese Laufzeitabhängigkeit,
-2. Paketbau für Ubuntu 24.04,
-3. Hook-, rsync-, NTFS-, Registry- und Windows-End-to-End-Test auf echter 7.3,
-4. dokumentierte Upgrade- und Koexistenzregeln,
-5. keine bloße Entfernung der Betriebssystemprüfung.
+Paketinstallierbarkeit und funktionale End-to-End-Freigabe sind getrennte
+Aussagen. Der 7.3-Paketpfad ist implementiert; vor einem breiten produktiven
+Rollout muss die reale 7.3-Matrix weiterhin Hook, rsync, NTFS, Registry,
+Windows-Starttask und Treiberbindung abdecken. Für 7.4 bleibt der bereits
+dokumentierte Referenzlauf die Vergleichsbasis. Beide Linien verwenden
+denselben serverseitigen Inventarvertrag und benötigen keinen Live-Zugriff auf
+LINBO-Clients.
 
 ---
 
@@ -1618,7 +1651,7 @@ Für eine ehrliche 7.3-Freigabe braucht es:
 3. **Offizielle Authentifizierung/RBAC verwenden.** Port 3001 ohne eigene
    Anmeldung darf nicht die dauerhafte öffentliche Adminschnittstelle sein.
 4. **Privilegien trennen.** Inventarleser braucht keinen Image-Schreibzugriff;
-   Archivworker braucht keinen root-fähigen Client-Key.
+   Archivworker braucht kein Recht, Hooks in Image-Verzeichnissen zu ersetzen.
 5. **Windows-Bootstrap offiziell verteilen.** GPO/Template statt manueller
    Einzelschritt pro Golden Image.
 
@@ -1729,7 +1762,6 @@ Alle Routen liegen unter `/api/v1/drivers`.
 
 | Methode | Route | Zweck |
 |---|---|---|
-| `POST` | `/create-profile` | Profil aus Live-SSH-DMI erzeugen |
 | `POST` | `/create-profile-from-inventory` | Profil aus vorhandenem Serverinventar erzeugen |
 | `GET` | `/available-images` | gültige QCOW2-Basisimages auflisten |
 | `GET` | `/profiles` | alle Profile auflisten |
@@ -1743,12 +1775,10 @@ Alle Routen liegen unter `/api/v1/drivers`.
 | `GET/PUT` | `/profiles/:name/match-conf` | Matchregeln lesen oder atomisch ändern |
 | `PUT/DELETE` | `/profiles/:name/image` | Image-Zuordnung setzen oder entfernen |
 | `GET` | `/hwinfo/server` | native Serverinventare lesen |
-| `GET` | `/hwinfo/all` | privaten Live-Scan-Cache auflisten |
-| `GET` | `/hwinfo/:ip` | DMI cache-first oder live per SSH lesen |
 
 Zusätzlich existieren `/health/live`, `/health` und der Download des
 PowerShell-Bootstraps. Es existiert heute **kein** API-Endpunkt, der einen
-LINBO-Sync startet.
+LINBO-Sync startet oder einen LINBO-Client live abfragt.
 
 ---
 

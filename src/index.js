@@ -5,7 +5,7 @@
  * Works on any linuxmuster server with linuxmuster-linbo7 installed.
  *
  * Features:
- * - HWInfo detection via SSH from LINBO clients
+ * - Hardware detection from LINBO's server-side inventory
  * - Driver profile management (match.conf)
  * - Automatic native .driverpostsync generation
  * - Mini Web-UI for profile management
@@ -458,10 +458,8 @@ function createApp() {
     const imagesDir = path.join(linboDir, 'images');
     const inventoryDir = process.env.LINBO_HWINFO_DIR || '/var/log/linuxmuster/linbo';
     const pkg = require('../package.json');
-    const requireSsh = process.env.HEALTH_REQUIRE_SSH !== 'false';
     const requireInventory = process.env.HEALTH_REQUIRE_INVENTORY !== 'false';
 
-    const sshStatus = require('./services/ssh.service').getSshReadiness();
     const imageDirectoryAccess = inspectImageDirectoryAccess(imagesDir);
 
     const checks = {
@@ -470,7 +468,6 @@ function createApp() {
       imagesExists: canAccess(imagesDir, fs.constants.R_OK | fs.constants.X_OK),
       imageDirectoriesWritable: imageDirectoryAccess.allWritable,
       inventoryReadable: canAccess(inventoryDir, fs.constants.R_OK | fs.constants.X_OK),
-      sshReady: sshStatus.ready,
       startupReconciled: startupStatus.ready,
     };
     const ready = checks.driversExists
@@ -478,8 +475,7 @@ function createApp() {
       && checks.imagesExists
       && checks.imageDirectoriesWritable
       && checks.startupReconciled
-      && (!requireInventory || checks.inventoryReadable)
-      && (!requireSsh || checks.sshReady);
+      && (!requireInventory || checks.inventoryReadable);
 
     res.status(ready ? 200 : 503).json({
       status: ready ? 'healthy' : 'degraded',
@@ -498,7 +494,6 @@ function createApp() {
         imageDirectories: imageDirectoryAccess,
       },
       inventory: { dir: inventoryDir, required: requireInventory, readable: checks.inventoryReadable },
-      ssh: { required: requireSsh, ...sshStatus },
       startup: { ...startupStatus },
       checks,
     });

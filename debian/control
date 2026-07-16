@@ -4,33 +4,29 @@ Priority: optional
 Maintainer: amolani <noreply@github.com>
 Build-Depends:
  debhelper-compat (= 13),
- nodejs (>= 20),
- npm
+ xz-utils
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/amolani/linbo-patchless
 
 Package: linbo-patchless
-Architecture: all
+Architecture: amd64
 Depends:
  ${misc:Depends},
+ ${shlibs:Depends},
  acl,
  adduser,
- cpio,
  curl,
- dropbear-bin,
  iproute2,
  innoextract,
  linuxmuster-linbo7 (>= 4.3.33-0),
- nodejs (>= 20),
- openssh-client,
- rsync,
- xz-utils,
- 7zip (>= 25.01)
+ rsync
 Description: automatic Windows driver integration for LINBO
  LINBO Patchless manages hardware-specific Windows driver profiles on a
  linuxmuster server. It generates native LINBO driver post-sync hooks and
  installs matching INF driver packages when Windows starts.
  .
- The package contains the web application and its locked production Node.js
- dependencies. No npm access is required while installing it on the server.
+ The package contains the web application, its locked production Node.js
+ dependencies, a private Node.js LTS runtime and a private secure 7-Zip
+ extractor. No npm access or third-party repository is required while
+ installing it on the server.

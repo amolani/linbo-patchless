@@ -458,7 +458,7 @@
         </div>
         <div class="actions">
           <button class="btn btn-secondary" id="refreshButton" type="button">Ansicht aktualisieren</button>
-          <button class="btn btn-primary" id="scanButton" type="button">+ Profil anlegen</button>
+          <button class="btn btn-primary" id="newProfileButton" type="button">+ Profil anlegen</button>
         </div>
       </div>
 
@@ -680,17 +680,17 @@
     </details>
   </main>
 
-  <div class="modal-overlay" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanModalHeading" aria-hidden="true">
+  <div class="modal-overlay" id="profileModal" role="dialog" aria-modal="true" aria-labelledby="profileModalHeading" aria-hidden="true">
     <div class="modal">
       <div class="modal-head">
         <div>
-          <h3 id="scanModalHeading">Neues Treiberprofil anlegen</h3>
+          <h3 id="profileModalHeading">Neues Treiberprofil anlegen</h3>
           <p>Wähle ein Hardwaremodell aus dem vorhandenen LINBO-Inventar. Ein Image kann viele solcher Profile enthalten; jeder passende Client wählt sein Profil automatisch.</p>
         </div>
-        <button class="modal-close" id="scanCloseButton" type="button" aria-label="Dialog schließen">×</button>
+        <button class="modal-close" id="profileCloseButton" type="button" aria-label="Dialog schließen">×</button>
       </div>
       <div class="modal-body">
-        <form id="scanForm">
+        <div>
           <section class="method-card">
             <div class="method-label">
               <h4>Aus LINBO-Inventar</h4>
@@ -701,7 +701,7 @@
               <select class="input" id="inventoryHost" disabled>
                 <option value="">Inventar wird geladen …</option>
               </select>
-              <div class="help" id="inventoryHelp">Gleiche Hersteller-/Modellkombinationen werden zusammengefasst. Neue Clients benötigen zuerst ein LINBO-Hardwareinventar; alternativ steht unten der Live-Scan bereit.</div>
+              <div class="help" id="inventoryHelp">Gleiche Hersteller-/Modellkombinationen werden zusammengefasst. Neue Clients erscheinen, nachdem LINBO ihr Hardwareinventar auf dem Server abgelegt hat.</div>
             </div>
             <div class="actions">
               <button class="btn btn-primary" id="inventoryCreateButton" type="button" disabled>Profil für Modell anlegen</button>
@@ -709,22 +709,10 @@
             </div>
           </section>
 
-          <details class="method-card advanced-details">
-            <summary>Kein Inventar vorhanden? Live-Scan verwenden</summary>
-            <div class="details-content">
-              <div class="form-group actions-top">
-                <label for="scanIp">IP des gestarteten LINBO-Clients</label>
-                <input class="input" id="scanIp" inputmode="decimal" autocomplete="off" placeholder="z. B. 10.0.0.105">
-                <div class="help">Der Client muss in LINBO laufen und per SSH erreichbar sein. Zielbereich und Hostkey werden serverseitig geprüft.</div>
-              </div>
-              <button class="btn btn-primary" id="scanSubmitButton" type="submit">Client scannen und Profil anlegen</button>
-            </div>
-          </details>
-
           <div class="actions actions-end">
-            <button class="btn btn-secondary" id="scanCancelButton" type="button">Abbrechen</button>
+            <button class="btn btn-secondary" id="profileCancelButton" type="button">Abbrechen</button>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   </div>
@@ -773,15 +761,15 @@
       }
     }
 
-    async function showScanModal() {
-      setModal(byId('scanModal'), true);
+    async function showProfileModal() {
+      setModal(byId('profileModal'), true);
       await loadServerInventories();
       window.setTimeout(() => {
         if (!byId('inventoryHost').disabled) byId('inventoryHost').focus();
-        else byId('scanIp').focus();
+        else byId('inventoryRefreshButton').focus();
       }, 0);
     }
-    function closeScanModal() { setModal(byId('scanModal'), false); }
+    function closeProfileModal() { setModal(byId('profileModal'), false); }
 
     function log(message) {
       const timestamp = new Date().toLocaleTimeString();
@@ -905,7 +893,6 @@
       if (error.code === 'ARCHIVE_TIMEOUT') {
         return 'Die Archivverarbeitung hat das Zeitlimit von zehn Minuten überschritten: ' + error.message;
       }
-      if (error.status === 502 || error.status === 504) return 'Der LINBO-Client ist per SSH nicht erreichbar: ' + error.message;
       if (error.status === 507) return 'Nicht genügend freier Speicher für sicheres Entpacken: ' + error.message;
       if (error.status >= 500) return 'Serverfehler: ' + error.message;
       return error.message + (error.code ? ' (' + error.code + ')' : '');
@@ -1082,7 +1069,6 @@
         addStatusItem(container, 'Treiber-Pfad', health && health.drivers ? health.drivers.base : '–');
         addStatusItem(container, 'LINBO', health && health.linbo && health.linbo.exists ? 'OK' : 'Pfad fehlt');
         addStatusItem(container, 'Inventar', health && health.inventory && health.inventory.readable ? 'Lesbar' : 'Nicht lesbar');
-        addStatusItem(container, 'SSH-Key', health && health.ssh && health.ssh.keyLoaded ? 'Geladen' : 'Fehlt');
       } catch (error) {
         container.replaceChildren();
         addStatusItem(container, 'Service', 'Nicht erreichbar');
@@ -1508,11 +1494,6 @@
       });
     }
 
-    function isValidIPv4(value) {
-      const parts = value.split('.');
-      return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
-    }
-
     function formatInventoryAge(entry) {
       const hours = Number(entry && entry.ageHours);
       if (!Number.isFinite(hours)) return 'Alter unbekannt';
@@ -1596,7 +1577,7 @@
         const missingDmi = state.inventories.length - state.inventoryGroups.reduce((sum, group) => sum + group.entries.length, 0);
         help.textContent = state.inventoryGroups.length
           ? state.inventories.length + ' Inventare ergeben ' + state.inventoryGroups.length + ' Gruppen mit exakt gleichen DMI-Werten. Beim Sync wird der Produktwert als Teilstring geprüft, sodass ein Profil weitere Modellvarianten treffen kann.' + (missingDmi ? ' ' + missingDmi + ' Inventare ohne vollständige DMI-Daten wurden ausgelassen.' : '') + ' Noch nicht inventarisierte Clients erscheinen erst nach erfolgreichem Cache- und Inventaraufbau.'
-          : 'Noch kein vollständiges Inventar vorhanden. Initialisiere die LINBO-Cache-Partition und starte den Client erneut oder nutze den Live-SSH-Fallback.';
+          : 'Noch kein vollständiges Inventar vorhanden. Initialisiere die LINBO-Cache-Partition und starte den Client erneut in LINBO, damit das Hardwareinventar auf dem Server erzeugt wird.';
       } catch (error) {
         state.inventories = [];
         state.inventoryGroups = [];
@@ -1608,8 +1589,7 @@
     }
 
     async function finishCreatedProfile(result, inventoryCount = 0) {
-      closeScanModal();
-      byId('scanIp').value = '';
+      closeProfileModal();
       const name = result && result.folder ? String(result.folder) : '';
       const coverage = inventoryCount > 0
         ? ' ' + inventoryCount + (inventoryCount === 1 ? ' Inventar besitzt exakt diesen DMI-Wert.' : ' Inventare besitzen exakt diesen DMI-Wert.')
@@ -1650,28 +1630,6 @@
         } catch (error) {
           reportError('Profil konnte nicht aus dem Serverinventar erstellt werden', error);
         }
-      });
-    }
-
-    async function createProfile(event) {
-      event.preventDefault();
-      const ip = byId('scanIp').value.trim();
-      if (!isValidIPv4(ip)) {
-        byId('scanIp').focus();
-        showNotice('Bitte eine gültige IPv4-Adresse eingeben.', 'error', true);
-        return;
-      }
-      const button = byId('scanSubmitButton');
-      await withBusy(button, 'Scanne …', async () => {
-        log('Scanne LINBO-Client ' + ip + ' …');
-        let result;
-        try {
-          result = await apiData('/create-profile', { method: 'POST', body: JSON.stringify({ hostIp: ip }) });
-        } catch (error) {
-          reportError('Profil konnte nicht erstellt werden', error);
-          return;
-        }
-        await finishCreatedProfile(result);
       });
     }
 
@@ -1998,13 +1956,12 @@
     }
 
     function bindEvents() {
-      byId('scanButton').addEventListener('click', showScanModal);
-      byId('scanCloseButton').addEventListener('click', closeScanModal);
-      byId('scanCancelButton').addEventListener('click', closeScanModal);
+      byId('newProfileButton').addEventListener('click', showProfileModal);
+      byId('profileCloseButton').addEventListener('click', closeProfileModal);
+      byId('profileCancelButton').addEventListener('click', closeProfileModal);
       byId('inventoryHost').addEventListener('change', syncInventoryButton);
       byId('inventoryCreateButton').addEventListener('click', createProfileFromInventory);
       byId('inventoryRefreshButton').addEventListener('click', loadServerInventories);
-      byId('scanForm').addEventListener('submit', createProfile);
       byId('refreshButton').addEventListener('click', refreshAll);
       byId('detailRefreshButton').addEventListener('click', async () => {
         const name = state.selectedName;
@@ -2047,14 +2004,14 @@
         byId('log').textContent = 'Bereit.';
       });
 
-      for (const modal of [byId('scanModal')]) {
+      for (const modal of [byId('profileModal')]) {
         modal.addEventListener('click', (event) => {
           if (event.target === modal) setModal(modal, false);
         });
       }
       document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
-        if (byId('scanModal').classList.contains('active')) closeScanModal();
+        if (byId('profileModal').classList.contains('active')) closeProfileModal();
       });
     }
 

@@ -77,25 +77,16 @@ describe('Unauthenticated API access', () => {
   });
 
   test('GET /health/live is a dependency-independent liveness check', async () => {
-    process.env.SSH_STRICT_HOST_KEY = 'true';
-    delete process.env.SSH_HOST_FINGERPRINT;
     const res = await agent.get('/health/live');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('alive');
   });
 
-  test('GET /health reports degraded when strict SSH has no fingerprint', async () => {
-    process.env.SSH_STRICT_HOST_KEY = 'true';
-    delete process.env.SSH_HOST_FINGERPRINT;
-    delete process.env.SSH_HOST_FINGERPRINTS;
+  test('GET /health contains no client SSH readiness state', async () => {
     const res = await agent.get('/health');
-    expect(res.status).toBe(503);
-    expect(res.body.ready).toBe(false);
-    expect(res.body.ssh).toEqual(expect.objectContaining({
-      strictHostKey: true,
-      fingerprintConfigured: false,
-      ready: false,
-    }));
+    expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty('ssh');
+    expect(res.body.checks).not.toHaveProperty('sshReady');
   });
 
   test('GET /api/v1/drivers/profiles works without credentials', async () => {
@@ -323,18 +314,11 @@ describe('Path traversal protection', () => {
 });
 
 describe('Input validation', () => {
-  test('POST /create-profile rejects invalid IP', async () => {
+  test('removed live client profile endpoint is unavailable', async () => {
     const res = await apiRequest(agent.post('/api/v1/drivers/create-profile'))
-      .send({ hostIp: 'not-an-ip' });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('INVALID_IP');
-  });
-
-  test('POST /create-profile rejects a public SSH target before connecting', async () => {
-    const res = await apiRequest(agent.post('/api/v1/drivers/create-profile'))
-      .send({ hostIp: '203.0.113.10' });
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('SSH_TARGET_NOT_ALLOWED');
+      .send({ hostIp: '10.0.0.50' });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
   });
 
   test('PUT /profiles/:name/match-conf rejects empty content', async () => {
@@ -414,7 +398,7 @@ describe('File operations', () => {
     }
   });
 
-  test('returns a distinct archive timeout instead of an SSH timeout', async () => {
+  test('returns a distinct archive processing timeout', async () => {
     const driversService = require('../../src/services/drivers.service');
     const failure = Object.assign(new Error('Inno Setup extraction timed out'), { statusCode: 504 });
     const extractSpy = jest.spyOn(driversService, 'extractArchive').mockRejectedValue(failure);
@@ -528,29 +512,10 @@ describe('HWInfo routes', () => {
     );
   }
 
-  test('GET /hwinfo/all returns empty array with no cached data', async () => {
+  test('removed live-scan cache endpoints are unavailable', async () => {
     const res = await apiRequest(agent.get('/api/v1/drivers/hwinfo/all'));
-    expect(res.status).toBe(200);
-    expect(res.body.data).toEqual([]);
-  });
-
-  test('GET /hwinfo/:ip rejects invalid IP', async () => {
-    const res = await apiRequest(agent.get('/api/v1/drivers/hwinfo/not-an-ip'));
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION_ERROR');
-  });
-
-  test('GET /hwinfo/:ip returns cached data if available', async () => {
-    // Write a fake hwinfo cache file into the HWINFO_DIR set by createTestEnv
-    const hwinfoDir = process.env.HWINFO_DIR;
-    fs.writeFileSync(path.join(hwinfoDir, '10.0.0.50.json'),
-      JSON.stringify({ ip: '10.0.0.50', vendor: 'Dell', product: 'Test', serial: 'secret' }));
-
-    const res = await apiRequest(agent.get('/api/v1/drivers/hwinfo/10.0.0.50'));
-    expect(res.status).toBe(200);
-    expect(res.body.data.vendor).toBe('Dell');
-    expect(res.body.data.cached).toBe(true);
-    expect(res.body.data).not.toHaveProperty('serial');
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
   });
 
   test('GET /hwinfo/server uses uploaded LINBO inventory and hides MAC addresses', async () => {
@@ -576,7 +541,7 @@ describe('HWInfo routes', () => {
     expect(details.body.data[0]).not.toHaveProperty('mac');
   });
 
-  test('POST /create-profile-from-inventory creates a DMI profile without live SSH', async () => {
+  test('POST /create-profile-from-inventory creates a DMI profile from server inventory', async () => {
     writeServerInventory('client-02');
 
     const res = await apiRequest(agent.post('/api/v1/drivers/create-profile-from-inventory'))

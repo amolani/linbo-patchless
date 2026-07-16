@@ -5,10 +5,10 @@ Implementierungsaufwand.
 
 ## P0 – vor breitem Produktiveinsatz
 
-1. **Privilegien trennen:** Der Web-/Archivprozess soll weder den gesamten
-   Imagebaum verändern noch gleichzeitig den root-fähigen LINBO-SSH-Key lesen.
-   Ein eng validierender Hook-Writer und ein separater, ressourcenbegrenzter
-   Extraktionsworker reduzieren die Auswirkung einer Prozesskompromittierung.
+1. **Privilegien trennen:** Der Web-/Archivprozess soll nicht den gesamten
+   Imagebaum verändern können. Ein eng validierender Hook-Writer und ein
+   separater, ressourcenbegrenzter Extraktionsworker reduzieren die Auswirkung
+   einer Prozesskompromittierung.
 2. **End-to-End-Testmatrix:** Testimage auf LINBO 4.3.x, 7.3.x und 7.4.x;
    anschließend echter Windows-Start mit signierten Netzwerk-, Storage- und
    Chipsatztreibern. Dabei TaskCache-Registrierung, SYSTEM-Principal,
@@ -59,8 +59,9 @@ Implementierungsaufwand.
 
 ## Bereits umgesetzt
 
-- serverseitiges LINBO-Hardwareinventar als primäre Quelle
-- eingeschränkter, hostkey-geprüfter SSH-Fallback
+- serverseitiges LINBO-Hardwareinventar als einzige Hardwarequelle
+- keine direkte Patchless-Verbindung zu LINBO-Clients, keine Client-Schlüssel
+  und keine Schlüssel-Injektion in `linbofs`
 - sichere Pfade, Archivlimits und isolierte Extraktion mit Rollback
 - atomische, datensynchronisierte State-/Hook-Dateien, Tombstone-Bereinigung
   und diagnostisch ausgewertete Registry-Helferstatus

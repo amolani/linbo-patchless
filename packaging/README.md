@@ -1,58 +1,95 @@
 # Debian package
 
-The Debian package is the supported deployment format for Ubuntu 26.04
-linuxmuster servers. It installs the application in
-`/usr/lib/linbo-patchless`, keeps host configuration in
-`/etc/linbo-patchless`, and stores runtime state below
-`/var/lib/linbo-patchless`.
+`linbo-patchless_1.1.2+lm73.1_amd64.deb` is the supported package for:
 
-[linuxmuster.net 7.3 uses Ubuntu 24.04 and LINBO
-4.3](https://docs.linuxmuster.net/de/latest/about/what-is-new.html), but this
-package does not claim support for that host yet. Noble's standard repositories
-provide [Node.js 18](https://packages.ubuntu.com/noble/nodejs) and [7-Zip
-23.01](https://packages.ubuntu.com/noble/7zip); both are below this project's
-supported runtime/security baseline. Do not bypass the operating-system check.
-A Noble build needs a maintained source for the newer dependencies and its own
-end-to-end test job.
+- linuxmuster.net 7.3 on Ubuntu 24.04;
+- linuxmuster.net 7.4 on Ubuntu 26.04; and
+- `linuxmuster-linbo7 >= 4.3.33-0`.
+
+The package is `amd64` because it contains pinned Linux x86-64 runtime
+binaries. It installs the application in `/usr/lib/linbo-patchless`, keeps host
+configuration in `/etc/linbo-patchless`, driver profiles below
+`/srv/linbo/drivers`, and generated image hooks below `/srv/linbo/images`.
+
+Node.js `24.18.0` and 7-Zip `26.02` are bundled privately below
+`/usr/lib/linbo-patchless/runtime/`. They are used only by Patchless and do not
+replace `/usr/bin/node`, Ubuntu's `nodejs` package, or Ubuntu's `7zip` package.
+The target server therefore needs neither NodeSource nor another third-party
+APT repository.
 
 ## Build
 
-Build on Ubuntu 26.04 (or in a matching clean build environment):
+Build on an `amd64` Ubuntu 24.04 or Ubuntu 26.04 host, or in a matching clean
+build environment:
 
 ```bash
-sudo apt install build-essential debhelper devscripts nodejs npm
+sudo apt install build-essential ca-certificates curl debhelper devscripts rsync xz-utils
 ./scripts/build-deb.sh
 ```
 
-The build runs `npm ci --omit=dev --omit=optional` against `package-lock.json`
-in an isolated staging directory. The resulting production `node_modules` tree
-is contained in the `.deb`; package installation itself never contacts npm.
-The build host therefore needs npm-registry access, while the target server does
-not. This is an application distribution package, not yet a Debian-archive
-source package with every npm source vendored as a Debian build dependency.
+The build helper downloads the pinned upstream archives
+`node-v24.18.0-linux-x64.tar.xz` and `7z2602-linux-x64.tar.xz` when they are not
+already present in `packaging/runtime/`. It verifies their fixed SHA-256
+checksums before using them. Exact source URLs, checksums and runtime licenses
+are included in the binary package below
+`/usr/share/doc/linbo-patchless/runtime/`.
 
-Optional native modules are omitted; `ssh2` uses its supported JavaScript
-fallback. The resulting package is therefore architecture-independent.
-`package.json` and `debian/changelog` must carry the same version. CI artifacts
-are test snapshots; every published update must increment that version so APT
-can order upgrades correctly.
+The bundled Node.js runtime then runs
+`npm ci --omit=dev --omit=optional` against `package-lock.json` in an isolated
+staging directory. The resulting production `node_modules` tree is contained
+in the `.deb`; package installation itself never contacts npm or the runtime
+download sites. The build host needs access to nodejs.org, the official 7-Zip
+GitHub release and the npm registry, while the target server does not.
+
+This is an application distribution package, not yet a Debian-archive source
+package with every npm source vendored as a Debian build dependency.
+
+Optional native modules are omitted. The package is nevertheless
+architecture-specific because the private Node.js and 7-Zip executables are
+x86-64 binaries. `package.json` and `debian/changelog` must carry the same
+version. CI artifacts are test snapshots; every published update must increment
+that version so APT can order upgrades correctly.
 
 ## Install or upgrade
 
 ```bash
-sudo apt install ./dist/linbo-patchless_1.1.1_all.deb
+sudo apt update
+apt-cache policy linuxmuster-linbo7
+sudo apt install ./dist/linbo-patchless_1.1.2+lm73.1_amd64.deb
 ```
 
-APT installs the declared runtime dependencies. The package configurator then:
+The package has a strict dependency on
+`linuxmuster-linbo7 (>= 4.3.33-0)`, because that is the first supported package
+version providing the required native `.driverpostsync` hook. If an older
+LINBO package is installed on a 7.3 server, APT upgrades it from the configured
+official linuxmuster.net repository as part of the installation, provided that
+repository offers a candidate at or above `4.3.33-0`.
 
-- verifies Ubuntu 26.04 and a compatible `linuxmuster-linbo7` installation;
+If `apt-cache policy linuxmuster-linbo7` shows no suitable candidate, update the
+official linuxmuster.net package sources or the server's official package level
+before retrying. Do not use `dpkg --force-depends`, an `equivs` dummy package,
+or another dependency bypass: an older LINBO lacks the hook required by the
+runtime flow.
+
+APT installs the remaining declared system dependencies. The package
+configurator then:
+
+- verifies Ubuntu 24.04 or Ubuntu 26.04 and a compatible
+  `linuxmuster-linbo7` installation;
+- verifies the private Node.js runtime and selects the bundled secure 7-Zip
+  extractor;
 - creates the unprivileged `linbo-patchless` system account;
-- creates or retains the dedicated LINBO client SSH key;
-- embeds its public key into `linbofs` only when necessary;
+- configures read-only access to LINBO's server-side hardware inventories;
 - writes host-specific runtime settings without overwriting operator settings;
 - removes legacy API-key settings and a regular legacy API-key file;
 - grants only the filesystem ACLs needed by the service; and
 - lets debhelper enable and restart the hardened systemd unit.
+
+The server-side `*_hwinfo.gz` files are the only hardware source. Normal
+operation never opens an SSH connection to a LINBO client, creates no client
+key, injects no public key, and does not rebuild or otherwise modify `linbofs`.
+An upgrade from a release that stored an obsolete authorized key may rebuild
+`linbofs` once solely to withdraw that key.
 
 The configurator is idempotent and is run again on package upgrades. Driver
 profiles below `/srv/linbo/drivers` are never removed by package operations.
@@ -75,6 +112,15 @@ and binds Patchless to that exact address. It writes the same address to
 `PATCHLESS_ALLOWED_HOSTS`. The package never hard-codes the reference-server
 address. If no single private address can be determined, it falls back to
 `127.0.0.1:3001`.
+
+For a temporary administrative connection to that loopback listener, use:
+
+```bash
+ssh -L 3001:127.0.0.1:3001 root@<server>
+```
+
+This tunnel forwards only the Patchless HTTP interface. It is unrelated to
+hardware discovery and does not give Patchless SSH access to LINBO clients.
 
 A local HTTPS reverse proxy should switch Patchless to the loopback bind and
 add its public name to `/etc/linbo-patchless/env`, for example:

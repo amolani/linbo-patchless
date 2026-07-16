@@ -1,3 +1,23 @@
+linbo-patchless (1.1.2+lm73.1) unstable; urgency=medium
+
+  * Add a self-contained amd64 package for linuxmuster.net 7.3 on Ubuntu
+    24.04 without replacing the distribution Node.js or 7-Zip packages.
+  * Bundle the pinned Node.js 24 LTS runtime and 7-Zip 26.02 console binary,
+    including their licenses and reproducibility metadata.
+  * Allow the host configurator on Ubuntu 24.04 while retaining the existing
+    linuxmuster-linbo7 4.3.33 minimum for the driverpostsync hook.
+  * Parse real 7-Zip Linux technical listings that report entry type through
+    Attributes instead of the optional Folder field.
+  * Remove the client live-access fallback from the service, API, web UI,
+    source installer, Debian package, runtime dependencies, and documentation.
+  * Use LINBO's server-side hardware inventories as the sole source for DMI
+    profile creation on every supported linuxmuster version.
+  * Revoke and remove credentials from earlier Patchless installations during
+    upgrade without creating new client keys or modifying linbofs on fresh
+    installations.
+
+ -- amolani <noreply@github.com>  Thu, 16 Jul 2026 15:30:00 +0200
+
 linbo-patchless (1.1.1) unstable; urgency=medium
 
   * Reject unknown, malformed, or duplicate vendor entries in match.conf

@@ -22,7 +22,6 @@ const {
 } = require('../lib/driver-path');
 const { IMAGES_DIR, IMAGE_EXTS } = require('../lib/image-path');
 const { listDirRecursive, countFiles, getDirSize } = require('../lib/driver-fs');
-const sshService = require('./ssh.service');
 const ws = require('../lib/websocket');
 const logger = require('../lib/logger');
 const { validateMatchValue } = require('../lib/driver-shell');
@@ -437,25 +436,6 @@ async function inspectDmiProfile(folderName, vendor, product) {
 // =============================================================================
 // Profile Operations
 // =============================================================================
-
-/**
- * Create a driver profile by reading DMI from a LINBO client via SSH.
- * @param {string} hostIp - IP of the LINBO client to read DMI from
- * @returns {Promise<{ created: boolean, folder: string, vendor: string, product: string }>}
- */
-async function createProfile(hostIp) {
-  const result = await sshService.executeWithTimeout(
-    hostIp,
-    'cat /sys/class/dmi/id/sys_vendor && echo "---DMI_SEP---" && cat /sys/class/dmi/id/product_name',
-    10000
-  );
-
-  const parts = result.stdout.split('---DMI_SEP---');
-  const vendor = (parts[0] || '').trim();
-  const product = (parts[1] || '').trim();
-
-  return createProfileFromDmi(vendor, product);
-}
 
 /**
  * Create a driver profile directly from trusted inventory DMI values.
@@ -2025,7 +2005,11 @@ function parse7zTechnicalListing(listOutput) {
     const rawPath = record.get('Path');
     const folder = record.get('Folder');
     const rawSize = record.get('Size');
-    if (rawPath === undefined || (folder !== '+' && folder !== '-') || !/^(0|[1-9]\d*)$/.test(rawSize || '')) {
+    if (
+      rawPath === undefined ||
+      (folder !== undefined && folder !== '+' && folder !== '-') ||
+      !/^(0|[1-9]\d*)$/.test(rawSize || '')
+    ) {
       throw invalidArchive('Archive listing is missing required path, type, or size information');
     }
     if (record.has('Symbolic Link') || record.has('Hard Link')) {
@@ -2035,21 +2019,48 @@ function parse7zTechnicalListing(listOutput) {
       throw invalidArchive(`Archive contains an encrypted or anti-file entry: ${rawPath}`);
     }
 
+    const typeSignals = [];
+    if (folder !== undefined) typeSignals.push(folder === '+' ? 'directory' : 'file');
+
     const mode = record.get('Mode') || '';
-    if (mode && !/^[-d]/.test(mode)) {
-      throw invalidArchive(`Archive contains a special file type: ${rawPath}`);
+    if (mode) {
+      if (!/^[-d]/.test(mode)) {
+        throw invalidArchive(`Archive contains a special file type: ${rawPath}`);
+      }
+      typeSignals.push(mode.startsWith('d') ? 'directory' : 'file');
     }
-    if ((mode.startsWith('d') && folder !== '+') || (mode.startsWith('-') && folder !== '-')) {
-      throw invalidArchive(`Archive contains inconsistent file attributes: ${rawPath}`);
-    }
+
     const attributes = record.get('Attributes') || '';
-    if (/(^|\s)[lpsbc][rwxStTs-]{9}/.test(attributes)) {
-      throw invalidArchive(`Archive contains a special file type: ${rawPath}`);
+    if (attributes) {
+      const attributeParts = attributes.trim().split(/\s+/).filter(Boolean);
+      const posixMode = attributeParts.find(part => /^[bcdlps-][rwxStTs-]{9}$/.test(part));
+      if (posixMode && !/^[-d]/.test(posixMode)) {
+        throw invalidArchive(`Archive contains a special file type: ${rawPath}`);
+      }
+
+      const flagToken = attributeParts[0] || '';
+      const flagType = flagToken.includes('D') ? 'directory' : 'file';
+      if (posixMode) {
+        const posixType = posixMode.startsWith('d') ? 'directory' : 'file';
+        if (posixType !== flagType) {
+          throw invalidArchive(`Archive contains inconsistent file attributes: ${rawPath}`);
+        }
+        typeSignals.push(posixType);
+      } else if (flagToken) {
+        typeSignals.push(flagType);
+      }
+    }
+
+    if (typeSignals.length === 0) {
+      throw invalidArchive('Archive listing is missing required path, type, or size information');
+    }
+    const type = typeSignals[0];
+    if (typeSignals.some(candidate => candidate !== type)) {
+      throw invalidArchive(`Archive contains inconsistent file attributes: ${rawPath}`);
     }
 
     const safePath = validateArchiveEntryName(rawPath, 'Archive');
     if (!safePath) throw invalidArchive('Archive contains an empty path');
-    const type = folder === '+' ? 'directory' : 'file';
     registry.add(safePath, type);
 
     const size = Number(rawSize);
@@ -2542,7 +2553,8 @@ async function _doExtract(safeName, profileDir, archivePath, originalName, repor
 
     if (use7z && !extractedWithInno) {
       reportProgress('inspecting');
-      // Ubuntu 26.04 ships 7zip as `7zz`; Alpine/p7zip commonly provides `7z`.
+      // Prefer the configured private extractor; distribution packages may
+      // expose modern 7-Zip as `7zz`, while older environments use `7z`.
       // An explicit path/name can be supplied for custom installations.
       const sevenZipCandidates = process.env.SEVEN_ZIP_BIN
         ? [process.env.SEVEN_ZIP_BIN]
@@ -2863,7 +2875,6 @@ async function recoverInterruptedExtractions() {
 }
 
 module.exports = {
-  createProfile,
   createProfileFromDmi,
   listProfiles,
   getMatchConf,

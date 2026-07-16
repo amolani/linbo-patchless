@@ -1,4 +1,4 @@
-.TH LINBO-PATCHLESS-CONFIGURE 8 "July 2026" "linbo-patchless 1.1.1" "System Administration"
+.TH LINBO-PATCHLESS-CONFIGURE 8 "July 2026" "linbo-patchless 1.1.2+lm73.1" "System Administration"
 .SH NAME
 linbo-patchless-configure \- configure LINBO Patchless on a linuxmuster server
 .SH SYNOPSIS
@@ -6,13 +6,24 @@ linbo-patchless-configure \- configure LINBO Patchless on a linuxmuster server
 .SH DESCRIPTION
 .B linbo-patchless-configure
 validates the supported linuxmuster and Ubuntu environment, prepares the
-unprivileged service account, creates its dedicated SSH key, embeds the public
-key in linbofs, writes the local service configuration, and applies the ACLs
-needed for driver profiles and LINBO image sidecar hooks.
+unprivileged service account, writes the local service configuration, and
+applies the ACLs needed for server-side hardware inventories, driver profiles,
+and LINBO image sidecar hooks.
 .PP
 The command is run automatically by the Debian package maintainer script. It
-is safe to run repeatedly: an unchanged SSH key is not embedded in linbofs a
-second time.
+is safe to run repeatedly.
+.SH HARDWARE INVENTORY
+Patchless uses only the hardware inventories that LINBO stores below
+.IR /var/log/linuxmuster/linbo .
+The configurator grants the service read access to these files and to the
+optional Sophomorix host mapping.
+.PP
+Patchless does not connect to LINBO clients, create a client SSH key, install a
+public key below
+.IR /root/.ssh ,
+or modify
+.I linbofs
+during normal operation.
 .SH NETWORK ACCESS
 On a fresh package installation, the configurator detects the private address
 of the linuxmuster addc host in devices.csv and verifies that it belongs to a
@@ -35,6 +46,16 @@ Restart the service with
 after changing the file. Bind to the concrete internal address rather than
 0.0.0.0. Patchless does not provide user authentication, so firewall or VLAN
 policy must prevent untrusted clients from reaching the port.
+.PP
+If the listener remains on 127.0.0.1, an administrator may temporarily forward
+the web interface with:
+.PP
+.nf
+ssh -L 3001:127.0.0.1:3001 root@<server>
+.fi
+.PP
+This forwards only the Patchless HTTP interface. It is not a Patchless
+connection to a LINBO client and is unrelated to hardware discovery.
 .SH ARCHIVE LIMITS
 Driver archives may be at most 2 GiB while uploaded. Their expanded contents
 are limited to 8 GiB by default. The root-owned environment file may lower this
@@ -51,14 +72,10 @@ atomic profile replacement, rollback, and a 512 MiB safety reserve.
 .I /etc/linbo-patchless/env
 Service configuration. The HTTP listener defaults to 127.0.0.1:3001.
 .TP
-.I /etc/linbo-patchless/client_key
-Private Ed25519 key owned exclusively by the linbo-patchless service account.
-.TP
-.I /root/.ssh/id_linbo_patchless.pub
-Matching public key embedded in linbofs for LINBO client access.
+.I /var/log/linuxmuster/linbo
+Server-side LINBO hardware inventories used as the only hardware source.
 .SH EXIT STATUS
 Returns zero after successful configuration and non-zero when a required host
 invariant cannot be established.
 .SH SEE ALSO
-.BR systemctl (1),
-.BR update-linbofs (8)
+.BR systemctl (1)

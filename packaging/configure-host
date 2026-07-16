@@ -7,18 +7,17 @@ SERVICE_USER="linbo-patchless"
 SERVICE_GROUP="linbo-patchless"
 CONFIG_DIR="/etc/linbo-patchless"
 ENV_FILE="$CONFIG_DIR/env"
-CLIENT_KEY="$CONFIG_DIR/client_key"
-CLIENT_PUB="/root/.ssh/id_linbo_patchless.pub"
-CLIENT_KEY_MARKER="$CONFIG_DIR/client-key-linbofs.sha256"
+LEGACY_CLIENT_KEY="$CONFIG_DIR/client_key"
+LEGACY_CLIENT_KEY_PUBLIC="$CONFIG_DIR/client_key.pub"
+LEGACY_CLIENT_KEY_MARKER="$CONFIG_DIR/client-key-linbofs.sha256"
+LEGACY_ROOT_PUBLIC_KEY="/root/.ssh/id_linbo_patchless.pub"
 LEGACY_API_KEY="$CONFIG_DIR/api-key"
 DRIVERS_BASE="/srv/linbo/drivers"
 IMAGES_DIR="/srv/linbo/images"
-STATE_DIR="/var/lib/linbo-patchless"
-HWINFO_DIR="$STATE_DIR/hwinfo"
+LEGACY_STATE_DIR="/var/lib/linbo-patchless"
+LEGACY_HWINFO_DIR="$LEGACY_STATE_DIR/hwinfo"
 SERVER_HWINFO_DIR="/var/log/linuxmuster/linbo"
 DEVICES_CSV="/etc/linuxmuster/sophomorix/default-school/devices.csv"
-DROPBEAR_HOST_KEY="/etc/linuxmuster/linbo/dropbear_ed25519_host_key"
-LINBOFS_ARCHIVE="/srv/linbo/linbofs64"
 LEGACY_UNIT="/etc/systemd/system/linbo-patchless.service"
 LEGACY_WANTS_LINK="/etc/systemd/system/multi-user.target.wants/linbo-patchless.service"
 TEMP_FILES=()
@@ -61,9 +60,12 @@ assert_regular_or_missing() {
 [[ -r /etc/os-release ]] || fail "/etc/os-release is not readable"
 # shellcheck disable=SC1091
 source /etc/os-release
-if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "26.04" ]]; then
-    fail "Ubuntu 26.04 is required (found: ${PRETTY_NAME:-unknown})"
-fi
+[[ "${ID:-}" == "ubuntu" ]] || \
+    fail "Ubuntu 24.04 or 26.04 is required (found: ${PRETTY_NAME:-unknown})"
+case "${VERSION_ID:-}" in
+    24.04|26.04) ;;
+    *) fail "Ubuntu 24.04 or 26.04 is required (found: ${PRETTY_NAME:-unknown})" ;;
+esac
 
 LINBO_PKG_VERSION="$(dpkg-query -W -f='${Version}' linuxmuster-linbo7 2>/dev/null)" || \
     fail "linuxmuster-linbo7 is not installed"
@@ -74,24 +76,22 @@ if dpkg --compare-versions "$LINBO_PKG_VERSION" lt "7.4.5"; then
 fi
 [[ -d /srv/linbo ]] || fail "/srv/linbo does not exist"
 [[ -d "$IMAGES_DIR" ]] || fail "$IMAGES_DIR does not exist"
-[[ -r "$DROPBEAR_HOST_KEY" ]] || fail "LINBO host key not found: $DROPBEAR_HOST_KEY"
-command -v update-linbofs >/dev/null 2>&1 || fail "update-linbofs is not available"
 
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
-    adduser --system --group --home "$STATE_DIR" --no-create-home \
+    adduser --system --group --home /nonexistent --no-create-home \
         --shell /usr/sbin/nologin "$SERVICE_USER"
     log "created system account $SERVICE_USER"
 fi
 SERVICE_GROUP="$(id -gn "$SERVICE_USER")"
 
 install -d -o root -g "$SERVICE_GROUP" -m 0750 "$CONFIG_DIR"
-install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$STATE_DIR" "$HWINFO_DIR"
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0755 "$DRIVERS_BASE"
 
 assert_regular_or_missing "$ENV_FILE"
-assert_regular_or_missing "$CLIENT_KEY"
-assert_regular_or_missing "$CLIENT_KEY.pub"
-assert_regular_or_missing "$CLIENT_KEY_MARKER"
+assert_regular_or_missing "$LEGACY_CLIENT_KEY"
+assert_regular_or_missing "$LEGACY_CLIENT_KEY_PUBLIC"
+assert_regular_or_missing "$LEGACY_CLIENT_KEY_MARKER"
+assert_regular_or_missing "$LEGACY_ROOT_PUBLIC_KEY"
 
 if [[ -f "$ENV_FILE" ]]; then
     ENV_WAS_PRESENT=1
@@ -104,12 +104,17 @@ else
     mv -f -- "$env_tmp" "$ENV_FILE"
 fi
 
-# API authentication was removed. Strip only active legacy variables so that
-# comments and unrelated operator configuration remain intact.
+# API authentication, the private live-scan cache, and client access were
+# removed. Strip their legacy variables while retaining unrelated operator
+# configuration.
 new_temp "$CONFIG_DIR/.env.XXXXXX"
 env_tmp="$REPLY"
 awk '
-    /^[[:space:]]*PATCHLESS_API_KEY(_FILE)?[[:space:]]*=/ { next }
+    /^[[:space:]]*#?[[:space:]]*PATCHLESS_API_KEY(_FILE)?[[:space:]]*=/ { next }
+    /^[[:space:]]*#?[[:space:]]*HWINFO_DIR[[:space:]]*=/ { next }
+    /^[[:space:]]*#?[[:space:]]*LINBO_CLIENT_SSH_(KEY|PORT)[[:space:]]*=/ { next }
+    /^[[:space:]]*#?[[:space:]]*SSH_(PRIVATE_KEY|TIMEOUT|ALLOWED_CIDRS|STRICT_HOST_KEY|HOST_FINGERPRINTS?|HOST_KEY_ALGORITHM)[[:space:]]*=/ { next }
+    /^[[:space:]]*#?[[:space:]]*HEALTH_REQUIRE_SSH[[:space:]]*=/ { next }
     { print }
 ' "$ENV_FILE" > "$env_tmp"
 chown root:"$SERVICE_GROUP" "$env_tmp"
@@ -123,82 +128,71 @@ elif [[ -f "$LEGACY_API_KEY" ]]; then
     log "removed legacy API-key file"
 fi
 
-if [[ ! -s "$CLIENT_KEY" ]]; then
-    rm -f -- "$CLIENT_KEY" "$CLIENT_KEY.pub"
-    ssh-keygen -q -t ed25519 -N '' -C linbo-patchless -f "$CLIENT_KEY"
-    log "generated dedicated LINBO client key"
-fi
-# OpenSSH rejects private keys with any group-readable mode, even when that
-# group is the dedicated service account. Exclusive service ownership lets the
-# unprivileged process read the key while keeping the required 0600 mode.
-chown "$SERVICE_USER":"$SERVICE_GROUP" "$CLIENT_KEY"
-chmod 0600 "$CLIENT_KEY"
-if [[ -f "$CLIENT_KEY.pub" ]]; then
-    chown root:root "$CLIENT_KEY.pub"
-    chmod 0644 "$CLIENT_KEY.pub"
-fi
-
-[[ ! -L /root/.ssh ]] || fail "refusing symbolic link at /root/.ssh"
-install -d -o root -g root -m 0700 /root/.ssh
-assert_regular_or_missing "$CLIENT_PUB"
-new_temp "$CONFIG_DIR/.client-pub.XXXXXX"
-client_pub_tmp="$REPLY"
-ssh-keygen -y -f "$CLIENT_KEY" > "$client_pub_tmp"
-if [[ ! -f "$CLIENT_PUB" ]] || ! cmp -s "$client_pub_tmp" "$CLIENT_PUB"; then
-    install -o root -g root -m 0644 "$client_pub_tmp" "$CLIENT_PUB"
-fi
-
-CLIENT_PUB_HASH="$(sha256sum "$CLIENT_PUB" | awk '{ print $1 }')"
-INSTALLED_PUB_HASH="$(cat "$CLIENT_KEY_MARKER" 2>/dev/null || true)"
-CLIENT_PUB_TYPE="$(awk 'NR == 1 { print $1 }' "$CLIENT_PUB")"
-CLIENT_PUB_BODY="$(awk 'NR == 1 { print $2 }' "$CLIENT_PUB")"
-
-linbofs_contains_client_key() {
-    [[ -r "$LINBOFS_ARCHIVE" && -n "$CLIENT_PUB_TYPE" && -n "$CLIENT_PUB_BODY" ]] || return 1
-    xz -dc -- "$LINBOFS_ARCHIVE" 2>/dev/null \
-        | cpio -i --quiet --to-stdout .ssh/authorized_keys 2>/dev/null \
-        | awk -v type="$CLIENT_PUB_TYPE" -v body="$CLIENT_PUB_BODY" '
-            $1 == type && $2 == body { found = 1 }
-            END { exit(found ? 0 : 1) }
-        '
-}
-
-LINBOFS_HAS_CLIENT_KEY=0
-if linbofs_contains_client_key; then
-    LINBOFS_HAS_CLIENT_KEY=1
-fi
-
-if [[ "$CLIENT_PUB_HASH" != "$INSTALLED_PUB_HASH" || \
-      ! -f "$LINBOFS_ARCHIVE" || \
-      "$LINBOFS_HAS_CLIENT_KEY" -ne 1 || \
-      ( -f "$LINBOFS_ARCHIVE" && "$LINBOFS_ARCHIVE" -nt "$CLIENT_KEY_MARKER" ) ]]; then
-    log "embedding dedicated public key into linbofs"
-    update-linbofs
-    linbofs_contains_client_key || \
-        fail "update-linbofs completed, but $LINBOFS_ARCHIVE does not contain the key"
-    new_temp "$CONFIG_DIR/.client-key-marker.XXXXXX"
-    marker_tmp="$REPLY"
-    printf '%s\n' "$CLIENT_PUB_HASH" > "$marker_tmp"
-    install -o root -g root -m 0644 "$marker_tmp" "$CLIENT_KEY_MARKER"
-else
-    log "linbofs already contains the current client key"
-fi
-
-HOST_FINGERPRINT="$(dropbearkey -y -f "$DROPBEAR_HOST_KEY" 2>/dev/null | awk '/^Fingerprint:/ { print $2; exit }')"
-HOST_FINGERPRINT="${HOST_FINGERPRINT%=}"
-[[ "$HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || \
-    fail "could not derive a valid SHA256 fingerprint from $DROPBEAR_HOST_KEY"
-
-SEVEN_ZIP_BIN=""
-for candidate in /usr/bin/7zz /usr/bin/7z; do
-    [[ -x "$candidate" ]] || continue
-    candidate_version="$("$candidate" i 2>&1 | grep -Eo '[0-9]{2,3}\.[0-9]{2}' | sed -n '1p')"
-    if [[ -n "$candidate_version" ]] && dpkg --compare-versions "$candidate_version" ge "25.01"; then
-        SEVEN_ZIP_BIN="$candidate"
-        break
-    fi
+# Versions up to 1.1.1 could authorize one Patchless-owned public key in
+# linbofs. Revoke that exact legacy key once during an upgrade. This block does
+# not create client credentials and is intentionally dormant on fresh installs.
+legacy_client_material_present=0
+for legacy_path in \
+    "$LEGACY_CLIENT_KEY" \
+    "$LEGACY_CLIENT_KEY_PUBLIC" \
+    "$LEGACY_CLIENT_KEY_MARKER" \
+    "$LEGACY_ROOT_PUBLIC_KEY"; do
+    [[ -e "$legacy_path" ]] && legacy_client_material_present=1
 done
-[[ -n "$SEVEN_ZIP_BIN" ]] || fail "7-Zip 25.01 or newer is required"
+
+if [[ "$legacy_client_material_present" -eq 1 ]]; then
+    legacy_public_verified=0
+    if [[ -f "$LEGACY_ROOT_PUBLIC_KEY" ]]; then
+        [[ ! -L /root/.ssh ]] || fail "refusing symbolic link at /root/.ssh"
+        if [[ -f "$LEGACY_CLIENT_KEY_MARKER" ]]; then
+            expected_hash="$(awk 'NR == 1 { print $1 }' "$LEGACY_CLIENT_KEY_MARKER")"
+            actual_hash="$(sha256sum "$LEGACY_ROOT_PUBLIC_KEY" | awk '{ print $1 }')"
+            [[ "$expected_hash" =~ ^[a-fA-F0-9]{64}$ && "$actual_hash" == "$expected_hash" ]] && \
+                legacy_public_verified=1
+        fi
+        if [[ "$legacy_public_verified" -ne 1 && -f "$LEGACY_CLIENT_KEY_PUBLIC" ]] && \
+           cmp -s "$LEGACY_ROOT_PUBLIC_KEY" "$LEGACY_CLIENT_KEY_PUBLIC"; then
+            legacy_public_verified=1
+        fi
+        [[ "$legacy_public_verified" -eq 1 ]] || \
+            fail "cannot safely identify the legacy Patchless public key at $LEGACY_ROOT_PUBLIC_KEY"
+        new_temp "$CONFIG_DIR/.legacy-client-public.XXXXXX"
+        legacy_public_backup="$REPLY"
+        install -o root -g root -m 0644 "$LEGACY_ROOT_PUBLIC_KEY" "$legacy_public_backup"
+        rm -f -- "$LEGACY_ROOT_PUBLIC_KEY"
+    else
+        legacy_public_backup=""
+    fi
+
+    if ! command -v update-linbofs >/dev/null 2>&1 || ! update-linbofs; then
+        if [[ -n "$legacy_public_backup" ]]; then
+            install -o root -g root -m 0644 "$legacy_public_backup" "$LEGACY_ROOT_PUBLIC_KEY"
+        fi
+        fail "could not rebuild linbofs while revoking legacy Patchless client access"
+    fi
+
+    rm -f -- \
+        "$LEGACY_CLIENT_KEY" \
+        "$LEGACY_CLIENT_KEY_PUBLIC" \
+        "$LEGACY_CLIENT_KEY_MARKER"
+    log "revoked legacy Patchless client access and removed its local key material"
+fi
+
+rm -rf -- "$LEGACY_HWINFO_DIR"
+rmdir -- "$LEGACY_STATE_DIR" 2>/dev/null || true
+
+BUNDLED_NODE="/usr/lib/linbo-patchless/runtime/node"
+BUNDLED_SEVEN_ZIP="/usr/lib/linbo-patchless/runtime/7zz"
+[[ -x "$BUNDLED_NODE" ]] || fail "bundled Node.js runtime is missing: $BUNDLED_NODE"
+NODE_VERSION="$("$BUNDLED_NODE" -p 'process.versions.node' 2>/dev/null)"
+[[ "$NODE_VERSION" == "24.18.0" ]] || \
+    fail "bundled Node.js 24.18.0 is required (found: ${NODE_VERSION:-unknown})"
+[[ -x "$BUNDLED_SEVEN_ZIP" ]] || \
+    fail "bundled 7-Zip runtime is missing: $BUNDLED_SEVEN_ZIP"
+SEVEN_ZIP_VERSION="$("$BUNDLED_SEVEN_ZIP" i 2>&1 | grep -Eo '[0-9]{2,3}\.[0-9]{2}' | sed -n '1p')"
+[[ "$SEVEN_ZIP_VERSION" == "26.02" ]] || \
+    fail "bundled 7-Zip 26.02 is required (found: ${SEVEN_ZIP_VERSION:-unknown})"
+SEVEN_ZIP_BIN="$BUNDLED_SEVEN_ZIP"
 
 upsert_env() {
     local key="$1" value="$2" tmp
@@ -312,20 +306,11 @@ if [[ "$DEFAULT_ALLOW_PLAINTEXT_REMOTE" == "true" ]]; then
 fi
 upsert_env DRIVERS_BASE "$DRIVERS_BASE"
 upsert_env LINBO_DIR "/srv/linbo"
-upsert_env HWINFO_DIR "$HWINFO_DIR"
 upsert_env LINBO_HWINFO_DIR "$SERVER_HWINFO_DIR"
 upsert_env LINBO_DEVICES_CSV "$DEVICES_CSV"
 ensure_env HWINFO_STALE_HOURS "168"
-upsert_env LINBO_CLIENT_SSH_KEY "$CLIENT_KEY"
-ensure_env LINBO_CLIENT_SSH_PORT "2222"
-ensure_env SSH_TIMEOUT "10000"
-ensure_env SSH_ALLOWED_CIDRS "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 ensure_env PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB "8"
-upsert_env SSH_STRICT_HOST_KEY "true"
-upsert_env SSH_HOST_KEY_ALGORITHM "ssh-ed25519"
-upsert_env SSH_HOST_FINGERPRINT "$HOST_FINGERPRINT"
 upsert_env SEVEN_ZIP_BIN "$SEVEN_ZIP_BIN"
-ensure_env HEALTH_REQUIRE_SSH "true"
 ensure_env HEALTH_REQUIRE_INVENTORY "true"
 
 # Migrate every non-loopback bind unless the administrator explicitly accepted
@@ -352,7 +337,7 @@ esac
 
 chown root:"$SERVICE_GROUP" "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
-chown -R "$SERVICE_USER":"$SERVICE_GROUP" "$DRIVERS_BASE" "$STATE_DIR"
+chown -R "$SERVICE_USER":"$SERVICE_GROUP" "$DRIVERS_BASE"
 find "$DRIVERS_BASE" -type d -exec chmod 0755 {} +
 find "$DRIVERS_BASE" -type f -exec chmod 0644 {} +
 

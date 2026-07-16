@@ -7,7 +7,7 @@ FROM node:22-alpine
 RUN apk add --no-cache unzip 7zip innoextract
 RUN addgroup -g 1001 patchless \
     && adduser -u 1001 -G patchless -s /sbin/nologin -D patchless \
-    && mkdir -p /data/drivers /data/linbo/images /data/hwinfo /data/server-hwinfo \
+    && mkdir -p /data/drivers /data/linbo/images /data/server-hwinfo \
     && chown -R patchless:patchless /data
 WORKDIR /app
 COPY --from=builder --chown=patchless:patchless /app/node_modules ./node_modules

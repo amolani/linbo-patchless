@@ -9,11 +9,10 @@ Type=simple
 User=linbo-patchless
 Group=linbo-patchless
 WorkingDirectory=/usr/lib/linbo-patchless
-ExecStartPre=/usr/bin/test -r /etc/linbo-patchless/client_key
 ExecStartPre=/usr/bin/test -w /srv/linbo/drivers
 ExecStartPre=/usr/bin/test -r /srv/linbo/images
 ExecStartPre=/usr/bin/test -x /srv/linbo/images
-ExecStart=/usr/bin/node /usr/lib/linbo-patchless/src/index.js
+ExecStart=/usr/lib/linbo-patchless/runtime/node /usr/lib/linbo-patchless/src/index.js
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s
@@ -50,7 +49,7 @@ SystemCallArchitectures=native
 ReadOnlyPaths=/etc/linbo-patchless
 ReadOnlyPaths=-/etc/linuxmuster/sophomorix/default-school/devices.csv
 ReadOnlyPaths=-/var/log/linuxmuster/linbo
-ReadWritePaths=/srv/linbo/drivers /srv/linbo/images /var/lib/linbo-patchless
+ReadWritePaths=/srv/linbo/drivers /srv/linbo/images
 
 [Install]
 WantedBy=multi-user.target

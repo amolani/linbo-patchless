@@ -25,14 +25,19 @@ Proof-of-Concept ohne echte Zugangsdaten.
   Adresse darf nur aus einem vertrauenswürdigen Verwaltungsnetz erreichbar sein.
   Andernfalls sind ein administrativer SSH-Tunnel oder ein
   **authentifizierender** HTTPS-Reverse-Proxy zu verwenden.
+  Der SSH-Tunnel leitet dabei ausschließlich die Patchless-Weboberfläche vom
+  Server zum Administrationsrechner weiter; Patchless erhält dadurch keinen
+  SSH-Zugriff auf LINBO-Clients.
 - HTTP verschlüsselt Uploads und Verwaltungsdaten nicht. Der eingebaute Server
   terminiert bewusst kein TLS. Der automatisch erkannte LAN-Bind darf deshalb
   nicht über öffentliche oder unkontrollierte Netze geroutet werden.
   Alte, implizite `0.0.0.0`-Konfigurationen werden beim Update auf localhost
   migriert, sofern der Betreiber Klartext-Remotezugriff nicht ausdrücklich
   bestätigt.
-- Der SSH-Key kann sich als root an gestarteten LINBO-Clients anmelden. Deshalb
-  sind Ziel-CIDRs, strikte Hostkey-Prüfung und restriktive Dateirechte zwingend.
+- Hardwaredaten stammen ausschließlich aus den von LINBO auf dem Server
+  abgelegten `*_hwinfo.gz`-Dateien. Patchless baut keine Verbindung zu
+  LINBO-Clients auf, erzeugt keinen Client-Schlüssel und injiziert keinen
+  Public Key in `linbofs`.
 - Archive und Dateipfade werden validiert und begrenzt. Uploads dürfen maximal
   2 GiB, der entpackte Inhalt standardmäßig maximal 8 GiB groß sein. Vor der
   Extraktion wird zusätzlicher Speicher für atomischen Import und Rollback
@@ -40,10 +45,10 @@ Proof-of-Concept ohne echte Zugangsdaten.
   überwacht werden.
 - Der Dienst benötigt Schreibzugriff auf Image-Verzeichnisse, um
   `.driverpostsync` atomisch zu ersetzen. Die Dateisystem-ACL kann technisch auch
-  qcow2-Dateien umbenennen oder entfernen. Zusammen mit dem root-fähigen
-  LINBO-SSH-Key ist dies die wichtigste verbleibende Privilegienkonzentration;
-  ein eng begrenzter Hook-Writer und ein separater Extraktionsworker sind vor
-  breitem Produktiveinsatz vorgesehen.
+  qcow2-Dateien umbenennen oder entfernen. Dieser breite Schreibzugriff ist die
+  wichtigste verbleibende serverseitige Privilegienkonzentration; ein eng
+  begrenzter Hook-Writer und ein separater Extraktionsworker sind vor breitem
+  Produktiveinsatz vorgesehen.
 - Vollautomatische Windows-Treiberinstallation setzt den einmalig im Golden
   Image installierten Task `LINBO-Patchless-Driver-Install` voraus. Er läuft bei
   jedem Systemstart als `SYSTEM` mit höchster Ausführungsstufe und startet nur

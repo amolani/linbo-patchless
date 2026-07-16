@@ -6,38 +6,60 @@ set -e
 if [ "$1" = "purge" ]; then
     config_dir=/etc/linbo-patchless
     state_dir=/var/lib/linbo-patchless
-    client_key="$config_dir/client_key"
+    client_public_key="$config_dir/client_key.pub"
+    client_key_marker="$config_dir/client-key-linbofs.sha256"
     root_public_key=/root/.ssh/id_linbo_patchless.pub
-    public_key_removed=0
-    derived_public_key=
+    public_key_verified=0
+    public_key_backup=
 
-    # Remove the root-side public key only when it is a regular file and can be
-    # proven to belong to the package's retained private key. Never follow
-    # symlinks or remove an unrelated administrator key.
-    if [ -f "$client_key" ] && [ ! -L "$client_key" ] && \
-       [ -f "$root_public_key" ] && [ ! -L "$root_public_key" ]; then
-        # Repair the mode left by the broken 1.0.0 postinst before asking
-        # OpenSSH to derive the key. The file is removed later in this purge.
-        chmod 0600 "$client_key"
-        derived_public_key="$(mktemp /tmp/linbo-patchless-purge-key.XXXXXX)"
-        if ssh-keygen -y -f "$client_key" > "$derived_public_key" 2>/dev/null && \
-           cmp -s "$derived_public_key" "$root_public_key"; then
-            rm -f -- "$root_public_key"
-            public_key_removed=1
+    # Older releases could place one package-owned public key under /root.
+    # Remove it only after proving ownership from the retained public copy or
+    # its recorded hash, then rebuild linbofs once to withdraw the authorization.
+    if [ -e "$root_public_key" ]; then
+        if [ -L /root/.ssh ]; then
+            echo "linbo-patchless: cannot safely use symbolic link /root/.ssh" >&2
+            exit 1
         fi
-        rm -f -- "$derived_public_key"
+        if [ -L "$root_public_key" ] || [ ! -f "$root_public_key" ]; then
+            echo "linbo-patchless: cannot safely remove unexpected $root_public_key" >&2
+            exit 1
+        fi
+        if [ -f "$client_key_marker" ] && [ ! -L "$client_key_marker" ]; then
+            expected_hash="$(awk 'NR == 1 { print $1 }' "$client_key_marker")"
+            actual_hash="$(sha256sum "$root_public_key" | awk '{ print $1 }')"
+            [ "${#expected_hash}" -eq 64 ] && \
+            [ "$actual_hash" = "$expected_hash" ] && public_key_verified=1
+        fi
+        if [ "$public_key_verified" -ne 1 ] && \
+           [ -f "$client_public_key" ] && [ ! -L "$client_public_key" ] && \
+           cmp -s "$client_public_key" "$root_public_key"; then
+            public_key_verified=1
+        fi
+        if [ "$public_key_verified" -ne 1 ]; then
+            echo "linbo-patchless: cannot prove ownership of $root_public_key; purge stopped" >&2
+            exit 1
+        fi
+
+        public_key_backup="$(mktemp /tmp/linbo-patchless-purge-key.XXXXXX)"
+        install -m 0644 "$root_public_key" "$public_key_backup"
+        rm -f -- "$root_public_key"
+        if ! command -v update-linbofs >/dev/null 2>&1 || ! update-linbofs; then
+            install -m 0644 "$public_key_backup" "$root_public_key"
+            rm -f -- "$public_key_backup"
+            echo "linbo-patchless: could not rebuild linbofs; purge stopped" >&2
+            exit 1
+        fi
+        rm -f -- "$public_key_backup"
+    elif [ -e "$config_dir/client_key" ] || \
+         [ -e "$client_public_key" ] || \
+         [ -e "$client_key_marker" ]; then
+        if ! command -v update-linbofs >/dev/null 2>&1 || ! update-linbofs; then
+            echo "linbo-patchless: could not rebuild linbofs; purge stopped" >&2
+            exit 1
+        fi
     fi
 
     rm -rf -- "$config_dir" "$state_dir"
-
-    # Rebuild the client filesystem after withdrawing our authorized key. A
-    # purge must still complete if linuxmuster itself is being removed or its
-    # rebuild command is temporarily unavailable.
-    if [ "$public_key_removed" -eq 1 ] && command -v update-linbofs >/dev/null 2>&1; then
-        if ! update-linbofs; then
-            echo "linbo-patchless: warning: update-linbofs failed during purge" >&2
-        fi
-    fi
 fi
 
 exit 0

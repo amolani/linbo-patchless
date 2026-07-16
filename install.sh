@@ -23,17 +23,16 @@ CONFIG_DIR="/etc/linbo-patchless"
 ENV_FILE="$CONFIG_DIR/env"
 UNIT_FILE="/etc/systemd/system/linbo-patchless.service"
 LEGACY_API_KEY_FILE="$CONFIG_DIR/api-key"
-CLIENT_KEY="$CONFIG_DIR/client_key"
-CLIENT_PUB="/root/.ssh/id_linbo_patchless.pub"
-CLIENT_KEY_MARKER="$CONFIG_DIR/client-key-linbofs.sha256"
+LEGACY_CLIENT_KEY="$CONFIG_DIR/client_key"
+LEGACY_CLIENT_KEY_PUBLIC="$CONFIG_DIR/client_key.pub"
+LEGACY_CLIENT_KEY_MARKER="$CONFIG_DIR/client-key-linbofs.sha256"
+LEGACY_ROOT_PUBLIC_KEY="/root/.ssh/id_linbo_patchless.pub"
 DRIVERS_BASE="/srv/linbo/drivers"
 IMAGES_DIR="/srv/linbo/images"
-STATE_DIR="/var/lib/linbo-patchless"
-HWINFO_DIR="$STATE_DIR/hwinfo"
+LEGACY_STATE_DIR="/var/lib/linbo-patchless"
+LEGACY_HWINFO_DIR="$LEGACY_STATE_DIR/hwinfo"
 SERVER_HWINFO_DIR="/var/log/linuxmuster/linbo"
 DEVICES_CSV="/etc/linuxmuster/sophomorix/default-school/devices.csv"
-DROPBEAR_HOST_KEY="/etc/linuxmuster/linbo/dropbear_ed25519_host_key"
-LINBOFS_ARCHIVE="/srv/linbo/linbofs64"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 STAGING_DIR=""
 PREVIOUS_INSTALL_DIR=""
@@ -154,8 +153,7 @@ apt-get update -qq
 log_info "Installing system dependencies..."
 apt-get install -y --no-install-recommends \
     ca-certificates curl gnupg \
-    rsync unzip innoextract acl openssl openssh-client dropbear-bin \
-    cpio xz-utils
+    rsync unzip innoextract acl
 
 apt_candidate_available() {
     local candidate
@@ -226,28 +224,36 @@ log_ok "Node.js $(/usr/bin/node --version), npm $(npm --version)"
 # =============================================================================
 # LINBO prerequisites
 # =============================================================================
-[[ -r "$DROPBEAR_HOST_KEY" ]] || { log_error "LINBO Ed25519 host key not found: $DROPBEAR_HOST_KEY"; exit 1; }
-command -v update-linbofs >/dev/null 2>&1 || { log_error "update-linbofs is not available"; exit 1; }
 log_ok "linuxmuster-linbo7 $LINBO_PKG_VERSION with native .driverpostsync support"
 
 # =============================================================================
 # Service account and directories
 # =============================================================================
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
-    useradd --system --user-group --shell /usr/sbin/nologin --home-dir "$INSTALL_DIR" "$SERVICE_USER"
+    useradd --system --user-group --shell /usr/sbin/nologin --home-dir /nonexistent "$SERVICE_USER"
     log_ok "System user '$SERVICE_USER' created"
 fi
 SERVICE_GROUP="$(id -gn "$SERVICE_USER")"
 
 install -d -o root -g "$SERVICE_GROUP" -m 0750 "$CONFIG_DIR"
-install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$STATE_DIR" "$HWINFO_DIR"
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0755 "$DRIVERS_BASE"
 
 # =============================================================================
-# Dedicated LINBO client authentication key
+# Remove obsolete credentials from releases that supported live client access
 # =============================================================================
-for sensitive_file in "$CLIENT_KEY" "$ENV_FILE"; do
+for sensitive_file in "$ENV_FILE"; do
     [[ ! -L "$sensitive_file" ]] || { log_error "Refusing symbolic link at $sensitive_file"; exit 1; }
+done
+for legacy_file in \
+    "$LEGACY_CLIENT_KEY" \
+    "$LEGACY_CLIENT_KEY_PUBLIC" \
+    "$LEGACY_CLIENT_KEY_MARKER" \
+    "$LEGACY_ROOT_PUBLIC_KEY"; do
+    [[ ! -L "$legacy_file" ]] || { log_error "Refusing symbolic link at $legacy_file"; exit 1; }
+    [[ ! -e "$legacy_file" || -f "$legacy_file" ]] || {
+        log_error "Expected a regular file at $legacy_file"
+        exit 1
+    }
 done
 
 if [[ -L "$LEGACY_API_KEY_FILE" ]]; then
@@ -257,75 +263,58 @@ elif [[ -f "$LEGACY_API_KEY_FILE" ]]; then
     log_ok "Obsolete API key removed"
 fi
 
-if [[ ! -s "$CLIENT_KEY" ]]; then
-    rm -f -- "$CLIENT_KEY" "$CLIENT_KEY.pub"
-    ssh-keygen -q -t ed25519 -N '' -C linbo-patchless -f "$CLIENT_KEY"
-    log_ok "Dedicated Ed25519 client key generated"
-fi
-# OpenSSH rejects private keys with any group-readable mode, even when that
-# group is the dedicated service account. Exclusive service ownership lets the
-# unprivileged process read the key while keeping the required 0600 mode.
-chown "$SERVICE_USER":"$SERVICE_GROUP" "$CLIENT_KEY"
-chmod 0600 "$CLIENT_KEY"
-[[ -f "$CLIENT_KEY.pub" ]] && { chown root:root "$CLIENT_KEY.pub"; chmod 0644 "$CLIENT_KEY.pub"; }
+legacy_client_material_present=0
+for legacy_file in \
+    "$LEGACY_CLIENT_KEY" \
+    "$LEGACY_CLIENT_KEY_PUBLIC" \
+    "$LEGACY_CLIENT_KEY_MARKER" \
+    "$LEGACY_ROOT_PUBLIC_KEY"; do
+    [[ -e "$legacy_file" ]] && legacy_client_material_present=1
+done
 
-install -d -o root -g root -m 0700 /root/.ssh
-CLIENT_PUB_TMP="$(mktemp "$CONFIG_DIR/.client-pub.XXXXXX")"
-ssh-keygen -y -f "$CLIENT_KEY" > "$CLIENT_PUB_TMP"
-if [[ ! -f "$CLIENT_PUB" ]] || ! cmp -s "$CLIENT_PUB_TMP" "$CLIENT_PUB"; then
-    install -o root -g root -m 0644 "$CLIENT_PUB_TMP" "$CLIENT_PUB"
-fi
-rm -f -- "$CLIENT_PUB_TMP"
+if [[ "$legacy_client_material_present" -eq 1 ]]; then
+    legacy_public_verified=0
+    if [[ -f "$LEGACY_ROOT_PUBLIC_KEY" ]]; then
+        [[ ! -L /root/.ssh ]] || { log_error "Refusing symbolic link at /root/.ssh"; exit 1; }
+        if [[ -f "$LEGACY_CLIENT_KEY_MARKER" ]]; then
+            expected_hash="$(awk 'NR == 1 { print $1 }' "$LEGACY_CLIENT_KEY_MARKER")"
+            actual_hash="$(sha256sum "$LEGACY_ROOT_PUBLIC_KEY" | awk '{ print $1 }')"
+            [[ "$expected_hash" =~ ^[a-fA-F0-9]{64}$ && "$actual_hash" == "$expected_hash" ]] && \
+                legacy_public_verified=1
+        fi
+        if [[ "$legacy_public_verified" -ne 1 && -f "$LEGACY_CLIENT_KEY_PUBLIC" ]] && \
+           cmp -s "$LEGACY_ROOT_PUBLIC_KEY" "$LEGACY_CLIENT_KEY_PUBLIC"; then
+            legacy_public_verified=1
+        fi
+        if [[ "$legacy_public_verified" -ne 1 ]]; then
+            log_error "Cannot safely identify the obsolete Patchless public key at $LEGACY_ROOT_PUBLIC_KEY"
+            exit 1
+        fi
+        LEGACY_PUBLIC_BACKUP="$(mktemp /tmp/linbo-patchless-legacy-public.XXXXXX)"
+        install -m 0644 "$LEGACY_ROOT_PUBLIC_KEY" "$LEGACY_PUBLIC_BACKUP"
+        rm -f -- "$LEGACY_ROOT_PUBLIC_KEY"
+    else
+        LEGACY_PUBLIC_BACKUP=""
+    fi
 
-# update-linbofs imports /root/.ssh/id_*.pub into the client image. The marker
-# records exactly which public key was incorporated and avoids needless rebuilds.
-CLIENT_PUB_HASH="$(sha256sum "$CLIENT_PUB" | awk '{ print $1 }')"
-INSTALLED_PUB_HASH="$(cat "$CLIENT_KEY_MARKER" 2>/dev/null || true)"
-CLIENT_PUB_TYPE="$(awk 'NR == 1 { print $1 }' "$CLIENT_PUB")"
-CLIENT_PUB_BODY="$(awk 'NR == 1 { print $2 }' "$CLIENT_PUB")"
-
-linbofs_contains_client_key() {
-    [[ -r "$LINBOFS_ARCHIVE" && -n "$CLIENT_PUB_TYPE" && -n "$CLIENT_PUB_BODY" ]] || return 1
-    xz -dc -- "$LINBOFS_ARCHIVE" 2>/dev/null \
-        | cpio -i --quiet --to-stdout .ssh/authorized_keys 2>/dev/null \
-        | awk -v type="$CLIENT_PUB_TYPE" -v body="$CLIENT_PUB_BODY" '
-            $1 == type && $2 == body { found = 1 }
-            END { exit(found ? 0 : 1) }
-        '
-}
-
-LINBOFS_HAS_CLIENT_KEY=0
-if linbofs_contains_client_key; then
-    LINBOFS_HAS_CLIENT_KEY=1
-fi
-
-if [[ "$CLIENT_PUB_HASH" != "$INSTALLED_PUB_HASH" || \
-      ! -f "$LINBOFS_ARCHIVE" || \
-      "$LINBOFS_HAS_CLIENT_KEY" -ne 1 || \
-      ( -f "$LINBOFS_ARCHIVE" && "$LINBOFS_ARCHIVE" -nt "$CLIENT_KEY_MARKER" ) ]]; then
-    log_info "Embedding the dedicated public key into linbofs..."
-    update-linbofs
-    if ! linbofs_contains_client_key; then
-        log_error "update-linbofs completed, but the dedicated key was not found in $LINBOFS_ARCHIVE"
+    if ! command -v update-linbofs >/dev/null 2>&1 || ! update-linbofs; then
+        if [[ -n "$LEGACY_PUBLIC_BACKUP" ]]; then
+            install -o root -g root -m 0644 "$LEGACY_PUBLIC_BACKUP" "$LEGACY_ROOT_PUBLIC_KEY"
+            rm -f -- "$LEGACY_PUBLIC_BACKUP"
+        fi
+        log_error "Could not rebuild linbofs while removing obsolete Patchless client access"
         exit 1
     fi
-    MARKER_TMP="$(mktemp "$CONFIG_DIR/.client-key-marker.XXXXXX")"
-    printf '%s\n' "$CLIENT_PUB_HASH" > "$MARKER_TMP"
-    install -o root -g root -m 0644 "$MARKER_TMP" "$CLIENT_KEY_MARKER"
-    rm -f -- "$MARKER_TMP"
-    log_ok "linbofs updated with the dedicated client key"
-else
-    log_ok "linbofs contains the current client key"
+    [[ -z "$LEGACY_PUBLIC_BACKUP" ]] || rm -f -- "$LEGACY_PUBLIC_BACKUP"
+    rm -f -- \
+        "$LEGACY_CLIENT_KEY" \
+        "$LEGACY_CLIENT_KEY_PUBLIC" \
+        "$LEGACY_CLIENT_KEY_MARKER"
+    log_ok "Obsolete Patchless client access removed"
 fi
 
-# Every LINBO client boots with this common Dropbear Ed25519 host key. Pinning
-# its fingerprint prevents silent man-in-the-middle acceptance by the SSH API.
-HOST_FINGERPRINT="$(dropbearkey -y -f "$DROPBEAR_HOST_KEY" 2>/dev/null | awk '/^Fingerprint:/ { print $2; exit }')"
-HOST_FINGERPRINT="${HOST_FINGERPRINT%=}"
-if [[ ! "$HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; then
-    log_error "Could not derive a valid SHA256 fingerprint from $DROPBEAR_HOST_KEY"
-    exit 1
-fi
+rm -rf -- "$LEGACY_HWINFO_DIR"
+rmdir -- "$LEGACY_STATE_DIR" 2>/dev/null || true
 
 # =============================================================================
 # Environment file (atomic updates; unknown/operator settings are retained)
@@ -470,22 +459,27 @@ if [[ "$DEFAULT_ALLOW_PLAINTEXT_REMOTE" == "true" ]]; then
 fi
 remove_env PATCHLESS_API_KEY_FILE
 remove_env PATCHLESS_API_KEY
+for retired_key in \
+    HWINFO_DIR \
+    LINBO_CLIENT_SSH_KEY \
+    LINBO_CLIENT_SSH_PORT \
+    SSH_PRIVATE_KEY \
+    SSH_TIMEOUT \
+    SSH_ALLOWED_CIDRS \
+    SSH_STRICT_HOST_KEY \
+    SSH_HOST_KEY_ALGORITHM \
+    SSH_HOST_FINGERPRINT \
+    SSH_HOST_FINGERPRINTS \
+    HEALTH_REQUIRE_SSH; do
+    remove_env "$retired_key"
+done
 upsert_env DRIVERS_BASE "$DRIVERS_BASE"
 upsert_env LINBO_DIR "/srv/linbo"
-upsert_env HWINFO_DIR "$HWINFO_DIR"
 upsert_env LINBO_HWINFO_DIR "$SERVER_HWINFO_DIR"
 upsert_env LINBO_DEVICES_CSV "$DEVICES_CSV"
 ensure_env HWINFO_STALE_HOURS "168"
-upsert_env LINBO_CLIENT_SSH_KEY "$CLIENT_KEY"
-ensure_env LINBO_CLIENT_SSH_PORT "2222"
-ensure_env SSH_TIMEOUT "10000"
-ensure_env SSH_ALLOWED_CIDRS "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 ensure_env PATCHLESS_ARCHIVE_MAX_EXTRACTED_GIB "8"
-upsert_env SSH_STRICT_HOST_KEY "true"
-upsert_env SSH_HOST_KEY_ALGORITHM "ssh-ed25519"
-upsert_env SSH_HOST_FINGERPRINT "$HOST_FINGERPRINT"
 upsert_env SEVEN_ZIP_BIN "$SEVEN_ZIP_BIN"
-ensure_env HEALTH_REQUIRE_SSH "true"
 ensure_env HEALTH_REQUIRE_INVENTORY "true"
 
 # Migrate every non-loopback bind unless an administrator explicitly
@@ -587,7 +581,7 @@ log_ok "Complete staged application release activated atomically"
 # =============================================================================
 # Runtime permissions
 # =============================================================================
-chown -R "$SERVICE_USER":"$SERVICE_GROUP" "$DRIVERS_BASE" "$STATE_DIR"
+chown -R "$SERVICE_USER":"$SERVICE_GROUP" "$DRIVERS_BASE"
 find "$DRIVERS_BASE" -type d -exec chmod 0755 {} +
 find "$DRIVERS_BASE" -type f -exec chmod 0644 {} +
 
@@ -640,7 +634,6 @@ Type=simple
 User=linbo-patchless
 Group=linbo-patchless
 WorkingDirectory=/opt/linbo-patchless
-ExecStartPre=/usr/bin/test -r /etc/linbo-patchless/client_key
 ExecStartPre=/usr/bin/test -w /srv/linbo/drivers
 ExecStartPre=/usr/bin/test -r /srv/linbo/images
 ExecStartPre=/usr/bin/test -x /srv/linbo/images
@@ -681,7 +674,7 @@ SystemCallArchitectures=native
 ReadOnlyPaths=/etc/linbo-patchless
 ReadOnlyPaths=-/etc/linuxmuster/sophomorix/default-school/devices.csv
 ReadOnlyPaths=-/var/log/linuxmuster/linbo
-ReadWritePaths=/srv/linbo/drivers /srv/linbo/images /var/lib/linbo-patchless
+ReadWritePaths=/srv/linbo/drivers /srv/linbo/images
 
 [Install]
 WantedBy=multi-user.target

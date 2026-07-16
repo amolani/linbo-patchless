@@ -1,0 +1,22 @@
+Bundled runtime sources for linbo-patchless 1.1.2+lm73.1
+==========================================================
+
+Node.js 24.18.0, Linux x64
+Source archive:
+https://nodejs.org/dist/v24.18.0/node-v24.18.0-linux-x64.tar.xz
+SHA-256:
+55aa7153f9d88f28d765fcdad5ae6945b5c0f98a36881703817e4c450fa76742
+Upstream source:
+https://github.com/nodejs/node/tree/v24.18.0
+
+7-Zip 26.02, Linux x64
+Binary archive:
+https://github.com/ip7z/7zip/releases/download/26.02/7z2602-linux-x64.tar.xz
+SHA-256:
+41aaba7b1235304ab5aa0624530c67ae829496cd29e875925271efdccc28c03e
+Upstream source:
+https://github.com/ip7z/7zip/releases/tag/26.02
+
+Only the Node.js executable and LICENSE plus the 7zz executable and
+License.txt are copied into the Debian binary package. They live below
+/usr/lib/linbo-patchless/runtime and do not replace distribution programs.

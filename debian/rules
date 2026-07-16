@@ -7,18 +7,33 @@ export npm_config_fund = false
 export npm_config_update_notifier = false
 
 NODE_BUILD_DIR := $(CURDIR)/debian/.node-build
+RUNTIME_BUILD_DIR := $(CURDIR)/debian/.runtime-build
+NODE_DIST_DIR := $(RUNTIME_BUILD_DIR)/node
+SEVEN_ZIP_DIST_DIR := $(RUNTIME_BUILD_DIR)/7zip
+NODE_ARCHIVE := $(CURDIR)/packaging/runtime/node-v24.18.0-linux-x64.tar.xz
+SEVEN_ZIP_ARCHIVE := $(CURDIR)/packaging/runtime/7z2602-linux-x64.tar.xz
+NODE_BIN := $(NODE_DIST_DIR)/bin/node
+NPM_CLI := $(NODE_DIST_DIR)/lib/node_modules/npm/bin/npm-cli.js
 PACKAGE_DIR := $(CURDIR)/debian/linbo-patchless
 APP_DIR := $(PACKAGE_DIR)/usr/lib/linbo-patchless
+APP_RUNTIME_DIR := $(APP_DIR)/runtime
 
 %:
 	dh $@
 
 override_dh_auto_build:
-	rm -rf "$(NODE_BUILD_DIR)"
-	install -d "$(NODE_BUILD_DIR)"
+	rm -rf "$(NODE_BUILD_DIR)" "$(RUNTIME_BUILD_DIR)"
+	test -r "$(NODE_ARCHIVE)"
+	test -r "$(SEVEN_ZIP_ARCHIVE)"
+	install -d "$(NODE_BUILD_DIR)" "$(NODE_DIST_DIR)" "$(SEVEN_ZIP_DIST_DIR)"
+	tar --no-same-owner -xJf "$(NODE_ARCHIVE)" -C "$(NODE_DIST_DIR)" --strip-components=1
+	tar --no-same-owner -xJf "$(SEVEN_ZIP_ARCHIVE)" -C "$(SEVEN_ZIP_DIST_DIR)"
+	test "$$("$(NODE_BIN)" --version)" = "v24.18.0"
+	"$(SEVEN_ZIP_DIST_DIR)/7zz" i | grep -q '26.02'
 	cp package.json package-lock.json "$(NODE_BUILD_DIR)/"
-	cd "$(NODE_BUILD_DIR)" && npm ci --omit=dev --omit=optional --no-audit --no-fund
-	node scripts/generate-third-party-notices.js \
+	cd "$(NODE_BUILD_DIR)" && \
+		"$(NODE_BIN)" "$(NPM_CLI)" ci --omit=dev --omit=optional --no-audit --no-fund
+	"$(NODE_BIN)" scripts/generate-third-party-notices.js \
 		"$(NODE_BUILD_DIR)/node_modules" \
 		"$(NODE_BUILD_DIR)/THIRD-PARTY-NOTICES.txt"
 	# npm tarballs may contain upstream tests, benchmarks, CI metadata and test
@@ -63,12 +78,12 @@ override_dh_auto_build:
 	rm -f "$(NODE_BUILD_DIR)/node_modules/pino-pretty/coverage-map.js"
 	rm -f "$(NODE_BUILD_DIR)/node_modules/pino/index.html"
 	chmod 0644 "$(NODE_BUILD_DIR)/node_modules/secure-json-parse/LICENSE"
-	node scripts/sanitize-production-manifests.js \
+	"$(NODE_BIN)" scripts/sanitize-production-manifests.js \
 		"$(NODE_BUILD_DIR)/node_modules"
 	# The installed manifest is used only for application metadata and module
 	# resolution. Do not advertise development commands or dependencies on the
 	# production server, and do not install the build-only lock file.
-	node -e 'const fs=require("fs"); const file=process.argv[1]; const pkg=JSON.parse(fs.readFileSync(file,"utf8")); delete pkg.devDependencies; delete pkg.scripts; fs.writeFileSync(file, JSON.stringify(pkg,null,2)+"\n");' \
+	"$(NODE_BIN)" -e 'const fs=require("fs"); const file=process.argv[1]; const pkg=JSON.parse(fs.readFileSync(file,"utf8")); delete pkg.devDependencies; delete pkg.scripts; fs.writeFileSync(file, JSON.stringify(pkg,null,2)+"\n");' \
 		"$(NODE_BUILD_DIR)/package.json"
 
 # The project test suite is executed by CI with development dependencies.
@@ -82,11 +97,21 @@ override_dh_auto_install:
 	cp -a src ui windows "$(APP_DIR)/"
 	install -m 0644 "$(NODE_BUILD_DIR)/package.json" "$(APP_DIR)/package.json"
 	cp -a "$(NODE_BUILD_DIR)/node_modules" "$(APP_DIR)/"
+	install -d "$(APP_RUNTIME_DIR)"
+	install -m 0755 "$(NODE_BIN)" "$(APP_RUNTIME_DIR)/node"
+	install -m 0755 "$(SEVEN_ZIP_DIST_DIR)/7zz" "$(APP_RUNTIME_DIR)/7zz"
 	install -d "$(PACKAGE_DIR)/usr/share/doc/linbo-patchless"
 	install -m 0644 packaging/README.md \
 		"$(PACKAGE_DIR)/usr/share/doc/linbo-patchless/README.Debian"
 	install -m 0644 "$(NODE_BUILD_DIR)/THIRD-PARTY-NOTICES.txt" \
 		"$(PACKAGE_DIR)/usr/share/doc/linbo-patchless/THIRD-PARTY-NOTICES.txt"
+	install -d "$(PACKAGE_DIR)/usr/share/doc/linbo-patchless/runtime"
+	install -m 0644 "$(NODE_DIST_DIR)/LICENSE" \
+		"$(PACKAGE_DIR)/usr/share/doc/linbo-patchless/runtime/NODE-LICENSE.txt"
+	install -m 0644 "$(SEVEN_ZIP_DIST_DIR)/License.txt" \
+		"$(PACKAGE_DIR)/usr/share/doc/linbo-patchless/runtime/7ZIP-LICENSE.txt"
+	install -m 0644 packaging/runtime/SOURCES.txt \
+		"$(PACKAGE_DIR)/usr/share/doc/linbo-patchless/runtime/SOURCES.txt"
 	install -d "$(PACKAGE_DIR)/usr/sbin"
 	install -m 0755 packaging/configure-host "$(PACKAGE_DIR)/usr/sbin/linbo-patchless-configure"
 	install -d "$(PACKAGE_DIR)/usr/share/man/man8"
@@ -95,4 +120,4 @@ override_dh_auto_install:
 
 override_dh_auto_clean:
 	dh_auto_clean
-	rm -rf "$(NODE_BUILD_DIR)"
+	rm -rf "$(NODE_BUILD_DIR)" "$(RUNTIME_BUILD_DIR)"

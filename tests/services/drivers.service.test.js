@@ -261,25 +261,6 @@ describe('createProfileFromDmi', () => {
     await expect(createProfileFromDmi(vendor, product)).rejects.toMatchObject({ statusCode: 400 });
   });
 
-  test('SSH profile creation delegates to the same DMI creation path', async () => {
-    const ssh = require('../../src/services/ssh.service');
-    const sshSpy = jest.spyOn(ssh, 'executeWithTimeout').mockResolvedValue({
-      stdout: 'HP\n---DMI_SEP---\nProBook 450\n',
-    });
-
-    try {
-      const { createProfile } = getModule();
-      const result = await createProfile('10.0.0.50');
-      expect(result).toMatchObject({
-        created: true,
-        folder: 'HP_ProBook_450',
-        vendor: 'HP',
-        product: 'ProBook 450',
-      });
-    } finally {
-      sshSpy.mockRestore();
-    }
-  });
 });
 
 // =============================================================================
@@ -1329,6 +1310,43 @@ describe('extractArchive', () => {
       'Symbolic Link = ',
     ].join('\n');
     expect(() => _testingArchive.parse7zTechnicalListing(linkListing)).toThrow(/symbolic or hard link/);
+  });
+
+  test('accepts real Linux 7zz listings whose type is reported in Attributes', () => {
+    const { _testingArchive } = getModule();
+    const linuxListing = [
+      'Path = Drivers',
+      'Size = 0',
+      'Packed Size = 0',
+      'Modified = 2026-07-16 12:00:00.0000000',
+      'Attributes = D drwxr-xr-x',
+      'CRC = ',
+      'Encrypted = -',
+      'Method = ',
+      'Block = ',
+      '',
+      'Path = Drivers/net.inf',
+      'Size = 42',
+      'Packed Size = 18',
+      'Modified = 2026-07-16 12:00:00.0000000',
+      'Attributes = A -rw-r--r--',
+      'CRC = 12345678',
+      'Encrypted = -',
+      'Method = LZMA2:12',
+      'Block = 0',
+    ].join('\n');
+
+    expect(_testingArchive.parse7zTechnicalListing(linuxListing))
+      .toEqual({ entryCount: 2, totalUncompressed: 42 });
+
+    const symlinkListing = [
+      'Path = Drivers/link.inf',
+      'Size = 10',
+      'Attributes = A lrwxrwxrwx',
+      'Encrypted = -',
+    ].join('\n');
+    expect(() => _testingArchive.parse7zTechnicalListing(symlinkListing))
+      .toThrow(/special file type/);
   });
 
   test('reports a configured expanded-size limit as a structured 413 error', () => {

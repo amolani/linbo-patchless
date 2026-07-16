@@ -100,6 +100,11 @@ und ein `*_linbo.log` hochladen, ohne dass schon ein `*_hwinfo.gz` entsteht.
 Alter und Stale-Status sind deshalb Bestandteil der API. Raum, Gruppe und IP
 werden optional aus Sophomorix' `devices.csv` ergänzt.
 
+Diese serverseitigen Dateien sind die einzige Hardwarequelle für Patchless.
+Fehlt das Inventar, wird kein direkter Ersatzscan gegen den Client ausgeführt.
+Stattdessen muss die Cache-Partition initialisiert und der Client erneut in
+LINBO gestartet werden, damit LINBO eine aktuelle Inventardatei hochlädt.
+
 ## Bestätigter Windows-End-to-End-Ablauf
 
 Mit linuxmuster/LINBO 7.4.5, dem Image `win11_pro_edu` und einem Windows-Client
@@ -121,29 +126,22 @@ damit nicht. Ein neuer LINBO-Sync stellt den einmaligen Batch dagegen bewusst
 erneut bereit, etwa nachdem ein serverseitiges Treiberprofil aktualisiert
 wurde.
 
-## Client-SSH
+## Kein Client-SSH im Patchless-Betrieb
 
-- Dropbear-Port: 2222
-- Passwortanmeldung deaktiviert
-- `update-linbofs` übernimmt `/root/.ssh/id_*.pub` in die Client-
-  `authorized_keys`.
-- Der früher angenommene Schlüssel
-  `/etc/linuxmuster/linbo/ssh_host_rsa_key_client` existiert nicht.
-- Alle Clients erhalten denselben, serverseitig bekannten Ed25519-Dropbear-
-  Hostkey. Dessen Fingerprint kann der Installer sicher ableiten und pinnen.
+LINBO selbst stellt in seiner Clientumgebung administrative Funktionen bereit.
+Patchless nutzt diese Schnittstelle jedoch nicht: Der Dienst öffnet keine
+Verbindung zu Clients, erzeugt keinen eigenen SSH-Schlüssel, legt keinen Public
+Key unter `/root/.ssh` ab und verändert `linbofs` im Normalbetrieb nicht.
 
-Das Projekt erstellt daher einen eigenen Ed25519-Authentifizierungsschlüssel,
-legt dessen Public Key unter `/root/.ssh/id_linbo_patchless.pub` ab und ruft das
-unterstützte `update-linbofs` auf. Danach liest der Installer
-`.ssh/authorized_keys` aus dem ausgelieferten XZ-cpio-Archiv
-`/srv/linbo/linbofs64` und setzt seinen Marker erst, wenn Typ und Key-Material
-tatsächlich enthalten sind. Die normalen Root-Identitäten des Servers werden
-dem Node-Dienst nicht freigegeben.
+Der Client erhält Matchregeln und Treiber ausschließlich über den nativen
+`.driverpostsync`-Ablauf und das vorhandene read-only-rsync-Modul. Ein optionaler
+administrativer `ssh -L`-Tunnel zum Server ist davon getrennt; er leitet nur die
+Patchless-Weboberfläche weiter und stellt keine Verbindung zu LINBO-Clients her.
 
 ## Abhängigkeiten der frischen Installation
 
-Bereits vorhanden waren unter anderem `rsync`, `unzip`, `setfacl`, OpenSSL und
-OpenSSH. Nicht vorhanden waren Node.js, npm, 7-Zip und `innoextract`.
+Bereits vorhanden waren unter anderem `rsync`, `unzip`, `setfacl` und OpenSSL.
+Nicht vorhanden waren Node.js, npm, 7-Zip und `innoextract`.
 
 Ubuntu 26.04 bot bei der Prüfung `7zip 26.00+dfsg-1` mit dem Binary `7zz` an;
 `p7zip-full` war nicht mehr verfügbar. Service und Installer erkennen deshalb
