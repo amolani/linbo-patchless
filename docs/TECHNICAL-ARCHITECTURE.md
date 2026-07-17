@@ -1,27 +1,27 @@
 # Technische Architektur der nativen LINBO-Treiberintegration
 
-> Stand: 15. Juli 2026<br>
+> Stand: 17. Juli 2026<br>
 > Zielzweige: `linuxmuster-tools:lmn74` und `linuxmuster-api:lmn74`<br>
-> Status: transplantierbarer Integrationsstand, noch kein veröffentlichtes
-> linuxmuster-Paket
+> Status: Phase-0-Workbench grün; frischer Upstream-Transplant, Paketbau und
+> Client-Abnahme noch offen
 
 Dieses Dokument beschreibt ausschließlich die native Zielarchitektur. Der
 Branch startet keinen eigenen Dienst, öffnet keinen zusätzlichen Port und
 enthält keine eigenständige Paketierung. Die Dateien unter `native/` spiegeln
 bereits ihre Zielpfade in den offiziellen linuxmuster-Repositories.
 
-Der praktisch bestätigte Stand `v1.1.1` bleibt auf `main` der
-Kompatibilitäts-Oracle für Profil-, Hook- und Windows-Datenvertrag. Die
-Python-Portierung besitzt eigene Unit- und Vertragstests; ein echter
-`Sync + Start` nach der Transplantation bleibt dennoch eine notwendige
-Abnahme.
+Der historisch bestätigte Stand `v1.1.1` bleibt die
+Kompatibilitäts-Oracle für Profil-, Hook- und Windows-Datenvertrag. Der aktuelle
+Standalone-Pilot für linuxmuster 7.3 ist `v1.1.2+lm73.1`. Die Python-Portierung
+besitzt eigene Unit- und Vertragstests; ein echter `Sync + Start` nach der
+Transplantation bleibt dennoch eine notwendige Abnahme.
 
 ## 1. Systemgrenze in einem Bild
 
 ```mermaid
 flowchart LR
     Admin["Globaler Administrator"]
-    WebUI["zukünftiges<br/>linuxmuster-webui7-Modul"]
+    WebUI["linuxmuster-webui7<br/>autorisierter Ajenti-Handler"]
     API["linuxmuster-api<br/>JWT · RoleChecker(G) · Pydantic"]
     Manager["LinboDriverManager<br/>linuxmuster-tools"]
     Inventory["LINBO-Inventar<br/>*_hwinfo.gz · devices.csv"]
@@ -30,11 +30,11 @@ flowchart LR
     Rsync["vorhandener<br/>LINBO-rsync"]
     Linbo["Client in LINBO<br/>DMI-Match · selektiver Sync"]
     Offline["Windows unter /mnt<br/>C:\\Drivers\\LINBO"]
-    Task["Windows SYSTEM-Task<br/>pnputil"]
+    Task["LINBO-Driver-Install<br/>SYSTEM · pnputil"]
 
     Admin --> WebUI
     Admin --> API
-    WebUI --> API
+    WebUI --> Manager
     API --> Manager
     Inventory --> Manager
     Manager --> Profiles
@@ -50,6 +50,11 @@ Die Verwaltungsebene endet nach dem Schreiben der Profile und Companion-Hooks.
 Beim späteren Client-Sync ist kein zusätzlicher Serverprozess im Datenpfad:
 LINBO verwendet seinen vorhandenen rsync- und Hook-Mechanismus.
 
+Der Companion-Transport ist kein offener Portierungsschritt:
+`linuxmuster-linbo7`-PR
+[`#149`](https://github.com/linuxmuster/linuxmuster-linbo7/pull/149) wurde am
+28. April 2026 gemergt und lädt beziehungsweise sourct `.driverpostsync`.
+
 ## 2. Zuständigkeiten
 
 | Schicht | Zuständig | Nicht zuständig |
@@ -58,11 +63,12 @@ LINBO verwendet seinen vorhandenen rsync- und Hook-Mechanismus.
 | `linuxmuster-tools` | Inventar, Regeln, Profile, Zuweisungen, Locks, Transaktionen, Hook-Rendering | HTTP, Browseroberfläche, eigene Benutzerverwaltung |
 | `linuxmuster-linbo7` | Companion-Download, Restore, Mount, Sourcen des Hooks, rsync zum Client | Profil-CRUD oder Admin-Workflow |
 | Windows-Bootstrap | geschützter Startup-Task, ACL-Prüfung, einmaliger `pnputil`-Lauf | serverseitige Auswahl eines Hardwareprofils |
-| zukünftige WebUI | Bedienung über die authentifizierte API | direkter Dateisystemzugriff |
+| zukünftige WebUI | `@authorize(...)` im Ajenti-Handler, Delegation an `LinboDriverManager` | eingebauter API-Schlüssel oder direkter Dateisystemzugriff |
 
-Die API ruft ausschließlich die öffentliche Fassade
-`LinboDriverManager` auf. Dadurch können spätere CLI-, Worker- und
-WebUI-Aufrufer dieselben Regeln verwenden.
+API-Router und Ajenti-Handler sind getrennt authentifizierte, dünne Adapter und
+rufen ausschließlich die öffentliche Fassade `LinboDriverManager` auf. Die
+WebUI proxyt nicht durch `linuxmuster-api`. Dadurch verwenden auch spätere CLI-
+und Worker-Aufrufer dieselben Regeln.
 
 ## 3. Code- und Repositoryschnitt
 
@@ -102,9 +108,14 @@ flowchart TD
     Hooks --> Store
 ```
 
-Die drei Tools-Commits sind reviewbar geschichtet, für eine direkte
-Transplantation aber gemeinsam zu übernehmen: Die finale Fassade importiert
-Inventar- und Hook-Modul.
+Die drei früheren Tools-Commits dokumentieren die reviewbare Schichtung, sind
+aber wegen späterer Phase-0-Fixes keine vollständige Patchquelle. Der
+Upstream-PR entsteht deshalb auf einem frischen Branch von Tools 7.4.9
+(`935c40f`) aus dem aktuellen Overlay-Stand; Fassade, Inventar- und Hook-Modul
+müssen gemeinsam konsistent sein. Das vorhandene
+`linbo/WIP/drivers.py` darf dabei weder als zweite aktive Fassade exportiert
+noch still ignoriert werden: Nach einem Import-Audit ist es zu entfernen oder
+zeitlich begrenzt als delegierender Deprecation-Shim auszuführen.
 
 ## 4. Domänenmodell
 
@@ -119,6 +130,7 @@ erDiagram
     IMAGE ||--o| DRIVERPOSTSYNC : "besitzt Companion"
 
     INVENTORY {
+        string school
         string hostname
         string vendor
         string product
@@ -170,6 +182,10 @@ product = 21L5
 Nur `vendor` und wiederholte `product`-Einträge sind zulässig. Leere,
 unbekannte oder mehrdeutige Regeln scheitern geschlossen. Lesbare alte Aliase
 werden unter Lock migriert, bevor ein Profil veröffentlicht werden darf.
+
+Mindestens ein Produkt ist Pflicht. Eine herstellerweite Regel muss bewusst
+`product = *` enthalten; ein fehlender oder leerer Produkteintrag ist niemals
+ein implizites Wildcard.
 
 ## 5. Verwaltungsablauf
 
@@ -285,6 +301,11 @@ sich ohne Batch sofort. Dadurch werden Treiber bei normalen Neustarts nicht
 ständig neu installiert; ein neuer LINBO-Sync erzeugt bewusst einen neuen
 einmaligen Batch.
 
+Neue Golden Images verwenden den Task `LINBO-Driver-Install`, den Marker unter
+`C:\ProgramData\LINBO\Drivers\startup-task-ready` und den Installer
+`windows/Install-LinboDriverTask.ps1`. Bereits erfasste Images mit den früheren
+Patchless-Namen bleiben lesekompatibel; der alte Skriptname ist nur ein Wrapper.
+
 Bootkritische Storage-Treiber liegen außerhalb dieses Ablaufs: Windows muss den
 Task Scheduler erreichen können. Solche Treiber benötigen das Golden Image oder
 einen getrennten Offline-DISM-Prozess.
@@ -298,10 +319,13 @@ ein vertrauenswürdiger Administrator die Fassade direkt aus Python verwenden:
 from linuxmusterTools.linbo import LinboDriverManager
 
 manager = LinboDriverManager()
-inventory = manager.get_inventory("client01", include_devices=True)
+inventory = manager.get_inventory(
+    "client01", include_devices=True, school="school-a"
+)
 profile = manager.create_profile_from_inventory(
     hostname="client01",
     name="LENOVO_21L4",
+    school="school-a",
 )
 manager.set_profile_image("LENOVO_21L4", "win11")
 ```
@@ -384,6 +408,7 @@ signierte INF-Pakete in Profile gelangen. Details stehen in
 | Symlink an Profil, Hook oder Steuerdatei | geschlossen ablehnen |
 | Payload-Download bricht ab | letzten vollständigen Clientcache behalten |
 | Hook-Schreiben scheitert | Zuweisung zurückrollen und Fehler melden |
+| Storage-Sicherheitsprüfung scheitert | generisches HTTP 500 ohne geschützte Serverpfade |
 | kein passendes Profil | protokollieren, keine Treiber kopieren |
 | Windows-Task fehlt | kontrollierter RunOnce-Fallback, nicht vollautomatisch |
 | unsichere Windows-ACL | Runner beendet vor Batch mit Code 5 |
@@ -403,17 +428,19 @@ flowchart LR
 
     T1 --> T2 --> Rel --> API
     API --> Jobs
-    API --> UI
+    Rel --> UI
     T2 --> Boot
 ```
 
 Direkter Handoff:
 
-1. alle drei `feat(tools)`-Commits nach `linuxmuster-tools:lmn74`
-   übernehmen;
+1. einen frischen Branch von Tools 7.4.9 (`935c40f`) anlegen und den aktuellen
+   Overlay-Stand in kleine thematische Commits transplantieren; die alten drei
+   `feat(tools)`-Commits allein sind keine vollständige Patchquelle;
 2. `from .drivers import *` im vorhandenen LINBO-Paket aktivieren;
 3. Tests, echten Paketimport, Changelog und Releaseversion abschließen;
-4. danach den API-Commit übernehmen, Router unter `/v1` einbinden und
+4. danach auf einem frischen Branch von API 7.4.5 (`3d5583d`) den aktuellen
+   API-Overlay-Stand transplantieren, Router unter `/v1` einbinden und
    `linuxmuster-tools7` auf genau diese Releaseversion anheben.
 
 Die exakten Schritte stehen in
@@ -438,17 +465,25 @@ LINBO-Hook sicher publizieren.
 
 Vor einem produktiven Merge sind vier Ebenen zu prüfen:
 
-1. **Unit – bestätigt:** Ruff, Tools-, API- und Windows-Vertragstests dieses
-   Branches.
-2. **Transplant – auf dem Referenzserver bestätigt:** echte Manager-/Router-
-   Imports in den installierten Tools-/API-Paketpfaden.
-3. **Server – bestätigt:** isolierter Hook-Lebenszyklus, offizielle API,
-   JWT/RBAC, Inventar und echtes Profil-CRUD; reale Image-Hooks blieben
-   unberührt.
+1. **Workbench – bestätigt:** 112 Tools-, 52 API- und sechs Windows-Tests
+   (170), Ruff und `compileall`. FastAPI/TestClient/OpenAPI sowie der
+   API↔Tools-Exceptionvertrag sind echt; nur die Security-Abhängigkeit ist ein
+   Stub. Der Voll-Hook besitzt einen reviewten SHA-256-Golden-Digest, besteht
+   `/bin/sh -n` sowie BusyBox `ash -n` und wird mit Mock-rsync/DMI für das
+   kanonische wie das Legacy-Task-/Markerpaar tatsächlich unter `/bin/sh`
+   ausgeführt. Der Windows-Legacy-Wrapper ist ebenfalls getestet.
+2. **Historischer Transplant – bestätigt:** echte Manager-/Router-Imports auf
+   Tools 7.4.6/API 7.4.3; der frische Lauf des heutigen Overlays auf
+   7.4.9/7.4.5 ist offen.
+3. **Historischer Server-Smoke – bestätigt:** isolierter Hook-Lebenszyklus,
+   offizielle API, echtes JWT/RBAC, Inventar und Profil-CRUD; diese Prüfung ist
+   nach dem frischen Pakettransplant zu wiederholen.
 4. **Client – offen:** echter `Sync + Start` mit signierter Payload und
    Testimage, anschließend Windows-Task, ACL, Treiberlog, Gerätemanager und ein
    weiterer Neustart.
 
-Der auf `v1.1.1` bestätigte Lauf mit 156 erkannten und 143 hinzugefügten
+Der historisch auf `v1.1.1` bestätigte Lauf mit 156 erkannten und 143 hinzugefügten
 Treiberpaketen validiert den beibehaltenen Datenvertrag. Er ersetzt nicht die
-vierte Abnahmeebene nach Einbau der nativen Module.
+vierte Abnahmeebene nach Einbau der nativen Module. Die heutige Standalone-
+Pilotversion ist `v1.1.2+lm73.1`; sie ist nicht der Nachweis für den nativen
+7.4-Upstream-Pfad.

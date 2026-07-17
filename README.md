@@ -11,10 +11,11 @@ linuxmuster-Repositories:
 - `linuxmuster-api` stellt darüber dünne, authentifizierte FastAPI-Routen bereit.
 
 Es gibt deshalb keinen zusätzlichen TCP-Port, keinen Patchless-API-Key, keinen
-separaten systemd-Dienst und keine zweite Benutzerverwaltung. Die lauffähige
-frühere Standalone-Ausgabe bleibt ausschließlich als
+separaten systemd-Dienst und keine zweite Benutzerverwaltung. Die
 [historische Referenz v1.1.1](https://github.com/amolani/linbo-patchless/tree/v1.1.1)
-erhalten.
+belegt den früheren End-to-End-Datenvertrag. Der aktuelle eigenständige
+linuxmuster-7.3-Pilot ist
+[`v1.1.2+lm73.1`](https://github.com/amolani/linbo-patchless/tree/v1.1.2+lm73.1).
 
 > Dieser Branch ist ein Upstream-Integrationsstand, keine direkt installierbare
 > Serveranwendung. Die Overlays müssen zuerst in die jeweiligen
@@ -33,8 +34,8 @@ Windows übernimmt ein einmalig im Golden Image vorbereiteter SYSTEM-Task die
 Treiber mit `pnputil` in den Windows Driver Store.
 
 ```text
-LINBO-Inventar                         Administration
-*_hwinfo.gz + devices.csv             WebUI / API / Python-Aufruf
+LINBO-Inventar                         externe Administration
+*_hwinfo.gz + devices.csv             API / Python-Aufruf
           │                                      │
           ▼                                      ▼
 ┌───────────────────────────────────────────────────────────┐
@@ -62,7 +63,14 @@ LINBO-Inventar                         Administration
 
 Die API liegt nach der Upstream-Einbindung unter
 `/v1/linbo/drivers/...` am bereits vorhandenen `linuxmuster-api`-Dienst. Dieser
-Branch öffnet selbst keinen Listener.
+Branch öffnet selbst keinen Listener. Die künftige WebUI ist ein zweiter
+dünner Adapter: Browser → autorisierter Ajenti-Handler →
+`LinboDriverManager`. Sie ruft nicht mit einem eingebauten Schlüssel die API auf
+und greift ebenfalls nicht direkt auf das Dateisystem zu.
+
+Download und Ausführung von `.driverpostsync` sind seit dem gemergten
+[`linuxmuster-linbo7`-PR #149](https://github.com/linuxmuster/linuxmuster-linbo7/pull/149)
+bereits Upstream-Bestandteil und werden nicht erneut implementiert.
 
 ## Implementierter Stand
 
@@ -70,14 +78,15 @@ Branch öffnet selbst keinen Listener.
 
 - strikte, kanonische `match.conf` mit genau einem `vendor` und einem oder
   mehreren `product`-Einträgen;
+- kein implizites Hersteller-Wildcard: mindestens ein Modell ist Pflicht,
+  herstellerweit gilt nur das ausdrückliche `product = *`;
 - kontrollierte Migration der früheren Aliase `sys_vendor` und
   `product_name` vor einer Veröffentlichung;
 - sichere Profilnamen und begrenzte Dateizugriffe ohne Folgen finaler
   Symlinks;
 - atomare Profil- und Hook-Schreibvorgänge mit gemeinsamem Prozess-Lock;
-- Serverinventar aus
-  `/var/log/linuxmuster/linbo/<hostname>_hwinfo.gz`, optional ergänzt aus
-  Sophomorix' `devices.csv`;
+- schulbezogenes Serverinventar aus den vorhandenen LINBO- und
+  Sophomorix-Daten; gleiche Hostnamen verschiedener Schulen bleiben getrennt;
 - deterministische Profilnamen aus DMI-Hersteller und -Produkt;
 - Zuordnung vieler Hardwareprofile zu demselben Golden Image;
 - transaktionale Erzeugung und Wiederherstellung von
@@ -107,8 +116,9 @@ DELETE /v1/linbo/drivers/profiles/{profile}/image
 DELETE /v1/linbo/drivers/profiles/{profile}
 ```
 
-FastAPI validiert Requests und übersetzt Fehler in HTTP-Statuscodes. Es greift
-nicht selbst auf `/srv/linbo` zu; die Fachlogik bleibt in `linuxmuster-tools`.
+FastAPI validiert Requests und übersetzt typisierte Fachfehler in definierte
+HTTP-Statuscodes. Es greift nicht selbst auf `/srv/linbo` zu; die Fachlogik
+bleibt in `linuxmuster-tools`.
 
 ## Bestätigter Referenzserver-Status
 
@@ -120,9 +130,11 @@ und Inventaren sowie echtes Profil-CRUD einschließlich Profilerstellung aus
 einem LINBO-Inventar. Die Testprofile wurden entfernt und kein vorhandenes
 Image verändert.
 
-Noch offen ist ausschließlich die Client-Abnahme des nativen Stands: eine
-echte signierte INF-Payload einbringen, das Profil einem Testimage zuweisen und
-auf einem entbehrlichen Client `Sync + Start` ausführen.
+Dieser Lauf belegt die damalige installierte Paketbasis, nicht bereits die
+aktuelle Upstream-Basis Tools 7.4.9 (`935c40f`) und API 7.4.5 (`3d5583d`). Vor
+einem Upstream-Merge bleiben deshalb neben der Client-Abnahme auch der saubere
+Transplant-/Paketlauf gegen diese Revisionen und die Maintainer-Entscheidung
+zum vorhandenen `linbo/WIP/drivers.py` offen.
 
 ## Bewusst noch nicht implementiert
 
@@ -132,7 +144,8 @@ Folgende Funktionen gehören in getrennte nachfolgende Änderungen:
 - begrenzter und wiederaufnehmbarer Upload großer Treiberarchive;
 - sichere ZIP-/7z-/Hersteller-EXE-Extraktion mit persistenten Jobs, Status und
   Recovery;
-- ein Modul für `linuxmuster-webui7` auf Basis der authentifizierten API;
+- ein `linuxmuster-webui7`-Modul, dessen autorisierte Ajenti-Handler direkt an
+  `LinboDriverManager` delegieren;
 - die offiziell unterstützte Auslieferung des Windows-Bootstraps über
   `linuxmuster-linbo7`, GPO oder einen dokumentierten Golden-Image-Schritt;
 - eine Upstream-Entscheidung zur Komposition, falls bereits eine fremde
@@ -188,11 +201,24 @@ Tests für `linuxmuster-tools`, `linuxmuster-api` und den Windows-Bootstrap-
 Vertrag aus. Diese isolierten Tests ersetzen nicht den abschließenden Import-,
 Paket- und End-to-End-Test in echten Upstream-Checkouts.
 
+Der aktuelle Phase-0-Lauf ist mit 112 Tools-, 52 API- und sechs Windows-Tests
+grün (170 insgesamt); Ruff und `compileall` sind ebenfalls grün. Die API-Suite
+nutzt echtes FastAPI, `TestClient` und OpenAPI, ersetzt die Security-Abhängigkeit
+aber durch einen Stub; der Exceptionvertrag wird mit den echten Tools-
+Exceptiontypen geprüft. Echtes JWT/RBAC muss im frischen Paketlauf erneut
+bestätigt werden. Die sechs Windows-Tests decken auch den Legacy-Wrapper ab.
+
+Der aktuelle Voll-Hook wird über einen reviewten SHA-256-Golden-Digest,
+`/bin/sh -n` und BusyBox `ash -n` abgesichert. Zusätzlich läuft er tatsächlich
+unter `/bin/sh` mit Mock-rsync und Mock-DMI durch das kanonische sowie das
+Legacy-Task-/Markerpaar. Er ist wegen neutraler Namen und strikter
+Produktregeln bewusst nicht mehr bytegleich zum historischen `v1.1.1`-Hook.
+
 ## Vorgesehene Upstream-PRs
 
 ### 1. linuxmuster-tools
 
-Ziel ist `linuxmuster/linuxmuster-tools:lmn74`.
+Ziel ist `linuxmuster/linuxmuster-tools:lmn74`, aktuell `v7.4.9` (`935c40f`).
 
 1. `native/linuxmuster-tools/` auf den Root des Tools-Repositories kopieren.
 2. In `linuxmusterTools/linbo/__init__.py` die öffentliche Fassade exportieren:
@@ -202,12 +228,15 @@ Ziel ist `linuxmuster/linuxmuster-tools:lmn74`.
    ```
 
 3. Tools-Tests und den echten Paketimport ausführen.
-4. Changelog und Paketversion nach dem Upstream-Verfahren erhöhen.
+4. Entscheiden, ob `linbo/WIP/drivers.py` nach Import-Audit entfernt oder
+   vorübergehend zu einem klar veralteten Delegations-Shim wird; zwei aktive
+   Manager dürfen nicht bestehen bleiben.
+5. Changelog und Paketversion nach dem Upstream-Verfahren erhöhen.
 
 ### 2. linuxmuster-api
 
-Ziel ist `linuxmuster/linuxmuster-api:lmn74`. Dieser PR folgt erst, wenn die
-veröffentlichte Tools-Version feststeht.
+Ziel ist `linuxmuster/linuxmuster-api:lmn74`, aktuell `v7.4.5` (`3d5583d`).
+Dieser PR folgt erst, wenn die veröffentlichte Tools-Version feststeht.
 
 1. `native/linuxmuster-api/` auf den Root des API-Repositories kopieren.
 2. `linbo_drivers` in `linuxmusterApi/main.py` importieren und mit dem bereits
@@ -227,7 +256,8 @@ Die vollständigen Hand-off-Schritte und geprüften Upstream-Revisionen stehen i
 
 ## Migration eines bestehenden Testaufbaus
 
-Die alte Standalone-Anwendung und der native `LinboDriverManager` dürfen nie
+Der aktuelle Standalone-Pilot `v1.1.2+lm73.1` und der native
+`LinboDriverManager` dürfen nie
 gleichzeitig Profile oder Hooks schreiben. Beide verwalten dieselben
 Dateipfade, aber nur die nativen Prozesse teilen den neuen gemeinsamen Lock.
 
@@ -236,11 +266,18 @@ Für eine kontrollierte Migration:
 1. `/srv/linbo/drivers` und die vorhandenen `.driverpostsync`-Dateien sichern;
 2. den bisherigen Writer vollständig stoppen;
 3. Profile zunächst lesend prüfen und ältere Matchregeln migrieren;
+   Hersteller ohne Produktliste sind ungültig, `product = *` muss bewusst
+   gesetzt werden;
 4. die Hooks einmal mit dem nativen Manager abgleichen;
 5. Zuweisungen und Dateirechte kontrollieren;
 6. mit einem entbehrlichen Client `Sync + Start` durchführen;
-7. Windows-Task, Gerätemanager und
-   `C:\ProgramData\LINBO-Patchless\driver-install.log` prüfen.
+7. Windows-Task `LINBO-Driver-Install`, Gerätemanager und
+   `C:\ProgramData\LINBO\Drivers\driver-install.log` prüfen.
+
+Historische Golden Images mit `LINBO-Patchless-Driver-Install` und
+`C:\ProgramData\LINBO-Patchless` werden weiter lesend erkannt. Neue Images und
+die kanonische Bootstrap-Datei `windows/Install-LinboDriverTask.ps1` verwenden
+nur die neutralen Namen; `Install-LinboPatchlessTask.ps1` ist ein Legacy-Wrapper.
 
 Ein fremder `.driverpostsync`-Hook wird absichtlich nicht überschrieben. In
 diesem Fall ist vor der Aktivierung eine gemeinsame Upstream-Lösung für

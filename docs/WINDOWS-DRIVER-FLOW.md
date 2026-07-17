@@ -18,17 +18,28 @@ Der aktuelle Native-Overlay implementiert in `linuxmuster-tools` Inventar,
 Profil- und Matchverwaltung, Image-Zuordnung sowie transaktionale
 `.driverpostsync`-Erzeugung. `linuxmuster-api` stellt dafür dünne,
 authentifizierte Routen bereit. Archivimport, Hintergrundjobs und die native
-WebUI sind noch nicht Teil dieses Stands. Bis eine Importfunktion hinzukommt,
+WebUI sind noch nicht Teil dieses Stands. Die künftige WebUI delegiert aus
+autorisierten Ajenti-Handlern direkt an `LinboDriverManager`, nicht durch die
+API. Bis eine Importfunktion hinzukommt,
 muss eine vorbereitete, signierte INF-Payload kontrolliert in das Profil auf
 dem Server gelegt werden.
 
 Die Native-Portierung wurde inzwischen auf dem zurückgesetzten Referenzserver
 als reversibler Overlay in die vorhandenen Tools-/API-Paketpfade transplantiert.
 Manager, Authentifizierung, Inventar, Profil-CRUD und der vollständige
-Hook-Lebenszyklus in einem isolierten Dateibaum sind bestätigt. Der frühere
-End-to-End-Lauf mit v1.1.1 validiert weiterhin den kompatibel beibehaltenen
-Windows-Datenvertrag. Ein erneuter realer `Sync + Start` mit echter Payload und
-Image-Zuweisung bleibt Teil der Abnahme.
+Hook-Lebenszyklus in einem isolierten Dateibaum sind bestätigt. Der historische
+End-to-End-Lauf mit v1.1.1 validiert den früheren kompatiblen Windows-
+Datenvertrag; der aktuelle Standalone-Pilot ist `v1.1.2+lm73.1`. Ein erneuter
+realer `Sync + Start` mit echter Payload und Image-Zuweisung bleibt Teil der
+nativen Abnahme.
+
+Der Referenzserver-Smoke lief noch auf Tools 7.4.6/API 7.4.3 und einem früheren
+Overlay-Commit. Der heutige Phase-0-Stand muss zusätzlich frisch gegen Tools
+7.4.9 (`935c40f`) und API 7.4.5 (`3d5583d`) transplantiert und paketiert werden.
+Lokal ist der Hook nicht nur syntaktisch geprüft: Er wird unter `/bin/sh` mit
+Mock-rsync/DMI für das kanonische und das Legacy-Task-/Markerpaar ausgeführt.
+Der aktuelle Gesamtstand umfasst 112 Tools-, 52 API- und sechs Windows-Tests
+(170), einschließlich eines zusätzlichen Legacy-Wrappertests.
 
 ## Warum Windows einmal vorbereitet werden muss
 
@@ -38,21 +49,27 @@ Windows Driver Store und das Binden an vorhandene Geräte übernimmt das native
 Windows-Werkzeug `pnputil`.
 
 Dafür wird
-[Install-LinboPatchlessTask.ps1](../windows/Install-LinboPatchlessTask.ps1)
+[Install-LinboDriverTask.ps1](../windows/Install-LinboDriverTask.ps1)
 einmal mit Administratorrechten im Golden Image ausgeführt. Das Skript
 installiert keinen Gerätetreiber. Es schafft nur den kontrollierten
 Ausführungspfad:
 
-- persistenter Task `LINBO-Patchless-Driver-Install`, Trigger `AtStartup`
+- persistenter Task `LINBO-Driver-Install`, Trigger `AtStartup`
 - Ausführung als `SYSTEM` mit höchster Ausführungsstufe
 - fest hinterlegter, nur von SYSTEM und Administratoren änderbarer Runner
 - geschützte Verzeichnisse `C:\Drivers` und
-  `C:\ProgramData\LINBO-Patchless`
-- Projektmarker erst nach erfolgreicher Taskprüfung
+  `C:\ProgramData\LINBO\Drivers`
+- Projektmarker `startup-task-ready` mit dem Wert
+  `LINBO SYSTEM driver startup task v1` erst nach erfolgreicher Taskprüfung
 
 Diese Registrierung muss im laufenden Windows erfolgen und anschließend in
 das LINBO-Image übernommen werden. Danach ist weder eine Benutzeranmeldung
 noch ein erneuter manueller Windows-Schritt für jedes Treiberpaket nötig.
+
+`Install-LinboPatchlessTask.ps1` bleibt nur als Wrapper für bestehende
+Abläufe. Der kanonische Installer entfernt nach erfolgreicher Einrichtung den
+alten Task/Marker; vorhandene Golden Images mit den Legacy-Namen werden vom
+Hook weiterhin lesend erkannt.
 
 Der LINBO-Hook kann im offline gemounteten Windows nur Taskdatei und exakten
 Projektmarker sehen. Er kann nicht prüfen, ob der Task später in Windows
@@ -86,6 +103,10 @@ Windows SYSTEM-Task
 Die `.driverpostsync`-Datei wird somit von der Fachlogik in
 `linuxmuster-tools` erzeugt. Die API schreibt den Hook nicht selbst, sondern
 delegiert Zuweisung und Reconciliation an `LinboDriverManager`.
+
+Transport und Ausführung dieses Hooks sind seit dem gemergten
+[`linuxmuster-linbo7`-PR #149](https://github.com/linuxmuster/linuxmuster-linbo7/pull/149)
+bereits vorhanden.
 
 ## Automatischer Ablauf
 
@@ -126,8 +147,12 @@ Profil ungültig. Der Client überspringt ein solches Profil, statt eine
 möglicherweise zu breite Treiberzuordnung anzunehmen. Kommentarzeilen mit `#`
 oder `;` bleiben erlaubt.
 
+Auch ein Hersteller ohne Produkt ist ungültig. Mindestens ein konkretes Modell
+ist Pflicht; nur `product = *` bedeutet bewusst "alle Produkte dieses
+Herstellers".
+
 Die Diagnose bleibt über Neustarts hinweg unter
-`C:\ProgramData\LINBO-Patchless\driver-install.log` erhalten. Der LINBO-Teil
+`C:\ProgramData\LINBO\Drivers\driver-install.log` erhalten. Der LINBO-Teil
 protokolliert zusätzlich nach `/cache/linbo-driverpostsync.log`.
 
 ## Was automatisch funktioniert
@@ -169,8 +194,8 @@ installiert wird.
 
 ## Bestätigter Referenzlauf und offene Native-Abnahme
 
-Der kompatible Datenvertrag wurde auf linuxmuster/LINBO 7.4.5 mit einem
-Windows-Client `LENOVO 21L4S00P00` und dem Referenzstand v1.1.1 vollständig
+Der kompatible Datenvertrag wurde historisch auf linuxmuster/LINBO 7.4.5 mit
+einem Windows-Client `LENOVO 21L4S00P00` und dem Referenzstand v1.1.1 vollständig
 bestätigt. Nach „Sync + Start“ lief die Installation als `SYSTEM`; `pnputil`
 erkannte 156 Pakete und fügte 143 hinzu. Der einmalige Batch wurde entfernt.
 Nach dem angeforderten Neustart beendete sich der weiterhin vorhandene
@@ -187,27 +212,36 @@ Vor einem breiten Rollout der Native-Portierung sind zusätzlich erforderlich:
 Im vorbereiteten Golden Image:
 
 ```powershell
-Get-ScheduledTask -TaskName LINBO-Patchless-Driver-Install
-Get-Content C:\ProgramData\LINBO-Patchless\startup-task-ready
+Get-ScheduledTask -TaskName LINBO-Driver-Install
+Get-Content C:\ProgramData\LINBO\Drivers\startup-task-ready
 icacls C:\Drivers
 ```
 
 Nach Sync und erstem Windows-Start auf einem Testclient:
 
 ```powershell
-$task = Get-ScheduledTask -TaskName LINBO-Patchless-Driver-Install
+$task = Get-ScheduledTask -TaskName LINBO-Driver-Install
 $task | Select-Object State
 $task.Principal | Format-List UserId, RunLevel
 $task.Actions | Format-List Execute, Arguments
-Get-ScheduledTaskInfo -TaskName LINBO-Patchless-Driver-Install |
+Get-ScheduledTaskInfo -TaskName LINBO-Driver-Install |
     Format-List LastRunTime, LastTaskResult
 
 icacls C:\Drivers
 if (Test-Path C:\Drivers\LINBO\pnputil-install.cmd) {
     icacls C:\Drivers\LINBO\pnputil-install.cmd
 }
-Get-Content C:\ProgramData\LINBO-Patchless\driver-install.log
+Get-Content C:\ProgramData\LINBO\Drivers\driver-install.log
 pnputil /enum-drivers
+```
+
+Nur zur Diagnose eines noch nicht migrierten historischen Golden Images gelten
+die Legacy-Befehle:
+
+```powershell
+Get-ScheduledTask -TaskName LINBO-Patchless-Driver-Install
+Get-Content C:\ProgramData\LINBO-Patchless\startup-task-ready
+Get-Content C:\ProgramData\LINBO-Patchless\driver-install.log
 ```
 
 Der Runner beendet sich bei einer unsicheren Eigentümer-/ACL-Situation mit

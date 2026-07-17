@@ -5,16 +5,18 @@ the mirrored overlay files.
 
 ## Reviewed upstream baseline
 
-The layout and conventions in this overlay were checked on 2026-07-15 against:
+The layout and conventions in this overlay were refreshed on 2026-07-17
+against:
 
 | Repository | Branch | Reviewed revision |
 |---|---|---|
-| `linuxmuster/linuxmuster-tools` | `lmn74` | `2132f37` (`v7.4.8`) |
-| `linuxmuster/linuxmuster-api` | `lmn74` | `7a5a327` (`v7.4.4`) |
+| `linuxmuster/linuxmuster-tools` | `lmn74` | `935c40f` (`v7.4.9`) |
+| `linuxmuster/linuxmuster-api` | `lmn74` | `3d5583d` (`v7.4.5`) |
 | `linuxmuster/linuxmuster-webui7` | `lmn74` | `ba4d801` |
 | `linuxmuster/linuxmuster-linbo7` | `main` | `4f0fc7b` |
 
-In particular, `routers_v1/linbo.py` already describes itself as a thin REST
+The Tools and API revisions above were verified directly against their branch
+and tag refs. In particular, `routers_v1/linbo.py` already describes itself as a thin REST
 layer over `linuxmusterTools.linbo`. This overlay follows that existing split
 instead of moving filesystem or driver logic into FastAPI.
 
@@ -25,7 +27,20 @@ transplanted reversibly into those package paths. Manager imports, the isolated
 hook lifecycle, official API startup, JWT/RBAC, profile CRUD and creation from
 real LINBO inventory passed. No real image hook was changed. The overlay thus
 matches the installed layout while still requiring a final client
-`Sync + Start` with a real signed payload.
+`Sync + Start` with a real signed payload. That installed-package test is
+historical evidence, not validation against the newer Tools 7.4.9/API 7.4.5
+source baseline.
+
+The current Phase-0 workbench is green with 112 Tools, 52 API and six Windows
+tests (170 total), Ruff and `compileall`. Beyond Golden digests and shell syntax,
+the hook is executed under `/bin/sh` with mock rsync/DMI for canonical and
+legacy task/marker pairs. API-to-Tools exception mapping uses the real Tools
+contract; the Windows suite also checks the legacy wrapper.
+
+LINBO PR
+[`#149`](https://github.com/linuxmuster/linuxmuster-linbo7/pull/149) was merged
+on 2026-04-28. Its final merged form downloads and sources
+`<image>.driverpostsync`; no duplicate transport/execution PR is required.
 
 ## linuxmuster-tools
 
@@ -51,16 +66,25 @@ from .drivers import *
 No separate wildcard export from `driver_hooks` is required for API operation;
 the facade uses it internally. Export it only if maintainers deliberately want
 its lower-level classes to become public API. Do not import the old
-`WIP/drivers.py`. The native facade defines a narrow `__all__` so implementation
-helpers do not leak through the existing wildcard import convention.
+`WIP/drivers.py`. It currently defines a second `LinboDriverManager` with the
+former `/var/lib/linbo/drivers` root and legacy match keys. Before the Tools PR
+leaves Draft, maintainers must choose one explicit transition: remove it after
+an import audit, or retain a short-lived deprecated compatibility shim that
+delegates to the production facade. Merely leaving two independent managers in
+the package is not an accepted end state. The native facade defines a narrow
+`__all__` so implementation helpers do not leak through the existing wildcard
+import convention.
 
 The default data root is deliberately `/srv/linbo/drivers`, not the WIP path
 `/var/lib/linbo/drivers`, because LINBO clients already read the tested
 `$LINBOSERVER::linbo/drivers/...` path.
 
-The three Tools commits in this workbench deliberately layer implementation
-modules before the public facade. They are therefore directly transplantable
-together as one Tools PR:
+The production match contract requires `vendor` and at least one `product`.
+Existing vendor-only or empty-product rules are invalid and must be reviewed
+during migration. An intentional vendor-wide assignment is expressed only as
+`product = *`; emptiness is never an implicit wildcard.
+
+The earlier three Tools commits document the intended review layers:
 
 ```text
 feat(tools): add native LINBO driver primitives
@@ -68,10 +92,11 @@ feat(tools): add transactional driver hook publisher
 feat(tools): expose native LINBO driver manager
 ```
 
-If maintainers prefer three stacked upstream PRs, `drivers.py` must be evolved
-in each stack instead of being taken only from the third commit. A core-only PR
-must not copy the final facade because that facade imports inventory and hook
-modules. Archive ingestion remains a later, independent Tools PR.
+They predate later Phase-0 fixes and are not a complete patch source. Create a
+fresh branch from Tools 7.4.9 and transplant the current overlay as small
+thematic commits. If maintainers prefer stacked upstream PRs, `drivers.py` must
+be evolved in each stack instead of appearing before its dependencies. Archive
+ingestion remains a later, independent Tools PR.
 
 ## linuxmuster-api
 
@@ -102,8 +127,8 @@ app.include_router(linbo.router, prefix="/v1")
 app.include_router(linbo_drivers.router, prefix="/v1")
 ```
 
-The implemented API commit is one thin adapter PR over the complete Tools
-manager and exposes:
+The current API overlay is one thin adapter PR over the complete Tools manager
+and exposes:
 
 ```text
 GET    /v1/linbo/drivers/profiles
@@ -126,6 +151,16 @@ maintainer wants separate CRUD, inventory and hook API PRs, the router,
 schemas and their tests must be trimmed together per stack; the workbench does
 not pretend that its final combined router is independently cherry-pickable in
 those smaller slices.
+
+Expected domain failures are translated deliberately: validation to 400,
+missing domain objects to 404, profile/assignment/ownership conflicts to 409,
+and hook transaction or storage-safety failures to 500. Storage-safety details
+are sanitized so protected server paths are not returned to clients.
+
+Inventory operations carry a validated school (`school` query parameter for
+reads and request field for profile creation). Tools uses the native
+`Devices(school)` source, so school plus hostname identifies a device and
+same-named hosts in different schools cannot collide.
 
 The API package dependency in `debian/control` must be raised from
 `linuxmuster-tools7 (>= 7.2.36)` to the first actually published Tools version
@@ -150,6 +185,15 @@ Extraction should return `202 Accepted` and a durable job identifier. Job
 state and recovery belong to `linuxmuster-tools`, not FastAPI background task
 memory.
 
+## linuxmuster-webui7
+
+The WebUI is not an HTTP client of `linuxmuster-api`. Its Ajenti handlers use
+the existing `@authorize(...)` permissions and call `LinboDriverManager`
+directly. External API users use JWT/RBAC through `linuxmuster-api`; both are
+thin adapters over the same Tools facade and neither implements filesystem
+logic. An API-backed WebUI would first require an upstream SSO/token-delegation
+decision and must not be simulated with a fixed API key.
+
 ## Decisions required before upstream merge
 
 1. confirm `/srv/linbo/drivers` as the canonical profile root;
@@ -159,3 +203,8 @@ memory.
 4. choose the official opt-in Windows bootstrap path in
    `linuxmuster-linbo7`;
 5. start with global administrators only until a tenant ownership model exists.
+6. choose removal or a time-bounded compatibility shim for
+   `linuxmusterTools/linbo/WIP/drivers.py` after checking external imports;
+7. accept the neutral Windows contract (`LINBO-Driver-Install` and
+   `C:\ProgramData\LINBO\Drivers`) while retaining read compatibility for
+   already captured legacy golden images.

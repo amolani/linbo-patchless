@@ -12,6 +12,12 @@ Commit `e55df3a` getestet. Die Paketbasis war:
 - `linuxmuster-webui7 7.4.2`
 - `/srv/linbo/linbo-version`: `LINBO 7.4.5: Smells Like Teen Spirit`
 
+Diese Liste beschreibt bewusst den installierten historischen Smoke-Test. Die
+am 17. Juli 2026 erneut geprüfte Quellbasis für den künftigen Transplant ist
+`linuxmuster-tools:lmn74` 7.4.9 (`935c40f`) und
+`linuxmuster-api:lmn74` 7.4.5 (`3d5583d`). Ein frischer Paketlauf auf diesen
+Revisionen steht noch aus.
+
 Die Python-Portierung aus `native/linuxmuster-tools` und
 `native/linuxmuster-api` wurde danach als reversibler Overlay in die vorhandene
 Paketstruktur transplantiert. Vorher wurden die beiden Paketbäume, Prüfsummen,
@@ -19,13 +25,17 @@ Versionen und der API-Dienstzustand gesichert. Die offizielle
 `linuxmuster-api` startet seitdem mit dem zusätzlichen Router auf ihrem
 bestehenden HTTPS-Listener; es wurde kein zweiter Dienst oder Port angelegt.
 
-Der anschließend beschriebene Windows-End-to-End-Test wurde mit dem
+Der anschließend beschriebene Windows-End-to-End-Test wurde historisch mit dem
 eigenständigen Referenzstand v1.1.1 durchgeführt. Er belegt, dass der von der
 Portierung beibehaltene Profil-, Hook- und Windows-Vertrag in der Praxis
-funktioniert. Der native Hook-Renderer wurde zusätzlich bis auf seinen neuen
-Ownership-Header bytegenau mit diesem getesteten Hook verglichen. Der native
-Serverpfad ist nun geprüft; ein realer Client-`Sync + Start` mit einem echten
-Treiberprofil steht weiterhin aus.
+funktionierte. Der aktuelle Standalone-Pilot für linuxmuster 7.3 ist
+`v1.1.2+lm73.1`. Der heutige native Renderer ist wegen neutraler Windows-Namen
+und strikter Produktregeln nicht bytegleich zum historischen Hook; er wird über
+einen geprüften SHA-256-Golden-Digest sowie `/bin/sh`- und BusyBox-`ash`-Syntax
+abgesichert. Zusätzlich wird er mit Mock-rsync/DMI für das kanonische und das
+Legacy-Task-/Markerpaar tatsächlich unter `/bin/sh` ausgeführt. Ein realer
+nativer Client-`Sync + Start` mit einem echten Treiberprofil steht weiterhin
+aus.
 
 ## Bestätigter Native-Serverlauf
 
@@ -64,7 +74,21 @@ Native-Portierung ergänzt dort einen authentifizierten Router und verwendet die
 bereits vorhandene linuxmuster-Rollenprüfung. Sie benötigt keinen zusätzlichen
 Webdienst, eigenen API-Schlüssel oder separaten Port.
 
+Der aktuelle Workbench-Test verwendet echtes FastAPI, `TestClient` und OpenAPI,
+aber einen Security-Stub. Der API↔Tools-Exceptionvertrag wird mit den echten
+Tools-Exceptiontypen geprüft. Echtes JWT/RBAC wurde im oben beschriebenen
+früheren Referenzserver-Smoke geprüft und muss nach dem frischen
+Pakettransplant erneut bestätigt werden.
+
+Der aktuelle lokale Phase-0-Lauf ist mit 112 Tools-, 52 API- und sechs Windows-
+Tests (170 insgesamt), Ruff und `compileall` grün; der sechste Windows-Test
+deckt den Legacy-Wrapper ab.
+
 ## LINBO-Hookvertrag
+
+Download und Sourcen dieses Companion-Hooks wurden mit
+[`linuxmuster-linbo7`-PR #149](https://github.com/linuxmuster/linuxmuster-linbo7/pull/149)
+am 28. April 2026 bereits gemergt. Dafür ist kein weiterer Feature-PR nötig.
 
 `linbo_sync` sourct nach der normalen `.postsync` die Datei
 `/cache/<imagebase>.driverpostsync`. `linbo_download_image` lädt sowohl
@@ -147,6 +171,11 @@ und ein `*_linbo.log` hochladen, ohne dass schon ein `*_hwinfo.gz` entsteht.
 Alter und Stale-Status sind deshalb Bestandteil der nativen API. Raum, Gruppe
 und IP werden optional aus Sophomorix' `devices.csv` ergänzt.
 
+Die Phase-0-Portierung liest die Geräte über die schulbezogene
+`Devices(school)`-Schnittstelle. Schule und Hostname bilden gemeinsam den
+fachlichen Schlüssel; gleichnamige Hosts verschiedener Schulen dürfen nicht
+zusammenfallen, ungültige Schulen werden abgelehnt.
+
 Die Native-Portierung liest dieses vorhandene Serverinventar. Ein zusätzlicher
 Live-Zugriff auf Clients ist für Profilerkennung und Zuordnung nicht
 vorgesehen.
@@ -154,8 +183,8 @@ vorgesehen.
 ## Bestätigter Windows-Datenvertrag
 
 Mit linuxmuster/LINBO 7.4.5, dem Image `win11_pro_edu`, einem Windows-Client
-vom Modell `LENOVO 21L4S00P00` und dem Referenzstand v1.1.1 wurde der
-vollständige Datenpfad bestätigt:
+vom Modell `LENOVO 21L4S00P00` und dem historischen Referenzstand v1.1.1 wurde
+der vollständige Datenpfad bestätigt:
 
 - LINBO „Sync + Start“ wählte über DMI das zugeordnete Hardwareprofil und
   übertrug dessen Payload.
@@ -178,3 +207,9 @@ Datenvertrag. Die Transplantation und der serverseitige Native-Lauf sind
 inzwischen zusätzlich bestätigt. Offen bleiben das Einbringen einer echten
 signierten INF-Payload, die Zuweisung zu einem Testimage und ein erneuter realer
 `Sync + Start` auf einem entbehrlichen Testclient.
+
+Der damalige Lauf verwendete die Legacy-Namen
+`LINBO-Patchless-Driver-Install` und `C:\ProgramData\LINBO-Patchless`. Neue
+Golden Images verwenden `LINBO-Driver-Install` und
+`C:\ProgramData\LINBO\Drivers`; der native Hook erkennt die historischen Namen
+nur noch lesend zur Migration.

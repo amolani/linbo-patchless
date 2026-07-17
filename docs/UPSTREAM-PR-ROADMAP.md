@@ -1,12 +1,17 @@
 # Upstream-PR-Roadmap für native LINBO-Windows-Treiber
 
-Stand: 15. Juli 2026
+Stand: 17. Juli 2026
 
 Dieses Dokument beschreibt, welche Pull Requests aus dem funktionierenden
 `linbo-patchless`-Prototyp entstehen müssen, damit die Funktion ohne eigenen
 Patchless-Dienst nativ über linuxmuster.net und LINBO bereitgestellt wird. Es
 ist zugleich Arbeitsreihenfolge, Abnahmeliste und Vorlage für die jeweiligen
 PR-Beschreibungen.
+
+Versionsbezug: `v1.1.1` ist ausschließlich der historische, praktisch geprüfte
+End-to-End-Datenvertrag. Der aktuelle Standalone-Pilot für linuxmuster 7.3 ist
+`v1.1.2+lm73.1`. Keiner dieser Stände ist bereits ein nativer 7.4-Upstream-
+Release.
 
 ## 1. Kurzantwort
 
@@ -32,9 +37,9 @@ gleicher PR erstellt werden.
 
 | Nr. | Zielrepository | Inhalt | Stand dieses Arbeitsbranches | Blocker |
 |---:|---|---|---|---|
-| 1 | `linuxmuster-tools` | Driver-Core | **einreichbar** | Maintainer-Entscheidung zu Pfad und Hook-Ownership |
-| 2 | `linuxmuster-api` | Core-REST-API | **einreichbar als Draft** | veröffentlichte Tools-Mindestversion |
-| 3 | `linuxmuster-linbo7` | Windows-Bootstrap | Referenzskript fertig, Upstream-Integration offen | Name/Vertrag gemeinsam bestätigen |
+| 1 | `linuxmuster-tools` | Driver-Core | Phase-0-Workbench grün, noch kein Upstream-PR | frischer 7.4.9-Transplant, WIP-Entscheidung, Pfad und Hook-Ownership |
+| 2 | `linuxmuster-api` | Core-REST-API | Phase-0-Workbench grün, noch kein Upstream-PR | Tools-Release und frischer 7.4.5-Transplant |
+| 3 | `linuxmuster-linbo7` | Windows-Bootstrap | kanonisches Skript plus Legacy-Wrapper fertig, Upstream-Integration offen | Paketpfad und Migrationsvertrag bestätigen |
 | 4 | `linuxmuster-tools` | Archive und Jobs | noch zu implementieren | Extractor- und Worker-Konzept |
 | 5 | `linuxmuster-api` | Upload- und Job-API | noch zu implementieren | PR 4 plus Tools-Release |
 | 6a | `linuxmuster-webui7` | Profilverwaltung | noch zu implementieren | Tools-Core |
@@ -89,14 +94,16 @@ ein Patchless-API-Key, ein separates Patchless-Benutzermodell oder ein eigenes
 
 | Repository | Zielbranch | geprüfter Stand |
 |---|---|---|
-| `linuxmuster/linuxmuster-tools` | `lmn74` | `2132f37`, Tag `v7.4.8` |
-| `linuxmuster/linuxmuster-api` | `lmn74` | `7a5a327`, Tag `v7.4.4` |
+| `linuxmuster/linuxmuster-tools` | `lmn74` | `935c40f`, Tag `v7.4.9` |
+| `linuxmuster/linuxmuster-api` | `lmn74` | `3d5583d`, Tag `v7.4.5` |
 | `linuxmuster/linuxmuster-webui7` | `lmn74` | `ba4d801` |
 | `linuxmuster/linuxmuster-linbo7` | `main` | `4f0fc7b`, Version 7.4.5 |
 | `linuxmuster-docs/main` | `master` | `eb3087f` |
 
 Der Native-Core dieses Arbeitsbranches wurde außerdem reversibel auf dem
-zurückgesetzten Referenzserver geprüft:
+zurückgesetzten Referenzserver geprüft. Dieser historische Smoke betraf einen
+früheren Overlay-Commit und die installierte Paketbasis, nicht den heutigen
+Phase-0-Stand auf 7.4.9/7.4.5:
 
 - linuxmuster.net 7.4;
 - `linuxmuster-tools7` 7.4.6;
@@ -107,12 +114,17 @@ zurückgesetzten Referenzserver geprüft:
 - echtes LINBO-Inventar, Profil-CRUD und Image-Erkennung;
 - isolierter Hook-Lebenszyklus ohne Änderung realer Image-Hooks.
 
-Die lokalen Vertragstests umfassen derzeit:
+Der aktuelle Phase-0-Workbench-Lauf umfasst:
 
-- 94 Tests für `linuxmuster-tools`;
-- 39 Tests für `linuxmuster-api`;
-- 3 Tests für den Windows-Bootstrap;
-- insgesamt 136 Tests.
+- 112 Tests für `linuxmuster-tools`;
+- 52 Tests für `linuxmuster-api`;
+- 6 Tests für den Windows-Bootstrap;
+- insgesamt 170 Tests sowie grünes Ruff und `compileall`.
+
+Die API-Tests verwenden echtes FastAPI, `TestClient`, OpenAPI und den echten
+API↔Tools-Exceptionvertrag, aber einen Security-Stub. Echtes JWT/RBAC ist durch
+den früheren Referenzserver-Smoke belegt und muss nach dem neuen Pakettransplant
+wiederholt werden. Die Windows-Suite prüft auch den Legacy-Wrapper.
 
 Eine vollständige native Client-Abnahme mit veröffentlichten Upstream-Paketen,
 einem signierten INF-Treiberpaket und `Sync + Start` bleibt vor dem stabilen
@@ -133,7 +145,8 @@ In diesem Issue müssen folgende Entscheidungen sichtbar festgehalten werden:
 
 1. `/srv/linbo/drivers` ist der kanonische Profil- und Payload-Pfad.
 2. Die kanonische `match.conf` verwendet genau `vendor` und wiederholte
-   `product`-Einträge.
+   `product`-Einträge. Mindestens ein Produkt ist Pflicht; nur
+   `product = *` ist eine bewusste herstellerweite Regel.
 3. `<image>.driverpostsync` ist im MVP ein von `linuxmuster-tools` verwalteter
    Companion-Hook; handgeschriebene Anpassungen bleiben in `<image>.postsync`.
 4. Fremde `.driverpostsync`-Dateien werden nie überschrieben. Ein Konflikt
@@ -142,11 +155,15 @@ In diesem Issue müssen folgende Entscheidungen sichtbar festgehalten werden:
    bis ein belastbares Schul- oder Mandantenmodell existiert.
 6. Der Windows-Bootstrap bleibt opt-in: Er wird einmal im Golden Image
    eingerichtet und nicht ungefragt in jedes Windows installiert.
-7. Die getesteten Namen für Task, Marker und Pfade werden im ersten MVP
-   beibehalten oder nur gemeinsam in Tools und LINBO umbenannt.
+7. Neue Golden Images verwenden `LINBO-Driver-Install` und
+   `C:\ProgramData\LINBO\Drivers`; bestehende Patchless-Namen bleiben nur
+   lesekompatible Migrationseingaben.
+8. Das vorhandene `linbo/WIP/drivers.py` wird nach einem Import-Audit entfernt
+   oder zeitlich begrenzt zu einem delegierenden Deprecation-Shim. Zwei aktive
+   `LinboDriverManager`-Implementierungen sind ausgeschlossen.
 
 Die ersten beiden Draft-PRs können bereits parallel zur Diskussion vorbereitet
-werden. Die Punkte 1 und 3 müssen aber vor dem produktiven Merge entschieden
+werden. Die Punkte 1, 3 und 8 müssen aber vor dem produktiven Merge entschieden
 sein.
 
 ## 5. Abhängigkeiten und Merge-Reihenfolge
@@ -198,15 +215,18 @@ feature/linbo-driver-profiles
 feat(linbo): add native Windows driver profile management
 ```
 
-Dieser PR ist im aktuellen Arbeitsbranch implementiert und testbar. Er sollte
-als ein PR mit drei logisch getrennten Commits eingereicht werden:
+Der aktuelle Overlay-Stand ist implementiert und testbar. Der Upstream-PR wird
+auf einem frischen Branch von `v7.4.9` (`935c40f`) aufgebaut und sollte drei
+logisch getrennte Themencommits erhalten:
 
 1. Matching, sichere Speicherung und Inventar;
 2. transaktionale Image-Zuweisung und Hook-Publisher;
 3. öffentliche `LinboDriverManager`-Fassade.
 
-Die drei Commits erleichtern das Review, bilden aber gemeinsam die kleinste
-direkt nutzbare Einheit. Der letzte Commit importiert die vorherigen Module.
+Die drei früheren Workbench-Commits sind nur Historie und enthalten nicht alle
+Phase-0-Korrekturen. Sie dürfen nicht allein cherry-gepickt werden. Die neuen
+Themencommits erleichtern das Review, bilden aber gemeinsam die kleinste direkt
+nutzbare Einheit; der letzte importiert die vorherigen Module.
 
 ### Zu übernehmende Dateien
 
@@ -259,21 +279,26 @@ bewusst nur:
 __all__ = ["DriverProfileAssignedError", "LinboDriverManager"]
 ```
 
-`linbo/WIP/drivers.py` bleibt im ersten PR unangetastet und wird nicht
-importiert. Eine spätere Löschung sollte erst nach Prüfung möglicher expliziter
-Fremdimporte erfolgen.
+`linbo/WIP/drivers.py` wird nicht importiert. Vor dem produktiven Merge werden
+mögliche explizite Fremdimporte geprüft und eine Maintainer-Entscheidung
+umgesetzt: Datei entfernen oder für höchstens eine klar dokumentierte
+Übergangsphase als delegierenden Deprecation-Shim behalten. Unverändertes
+Nebeneinander ist keine Lösung, da die WIP-Klasse einen anderen Datenpfad und
+ein anderes Matchschema besitzt.
 
 ### Fachlicher Umfang
 
 - sichere Profilnamen und Pfadvalidierung;
 - atomare Schreibvorgänge und gemeinsames `fcntl`-Lock;
-- kanonische `match.conf` mit einem `vendor` und bis zu 256 wiederholten
-  `product`-Einträgen;
+- kanonische `match.conf` mit genau einem `vendor` und zwischen einem und 256
+  wiederholten `product`-Einträgen; nur `product = *` erlaubt bewusst alle
+  Produkte eines Herstellers;
 - lesende Kompatibilität für `sys_vendor` und `product_name`; eine Migration
   wird erst bei `update_match` beziehungsweise vor einer Image-Zuweisung unter
   Lock geschrieben;
-- Inventar aus `/var/log/linuxmuster/linbo/*_hwinfo.gz` und optional
-  `devices.csv`;
+- schulbezogenes Inventar aus `/var/log/linuxmuster/linbo/*_hwinfo.gz` und der
+  nativen `Devices(school)`-Quelle; Schule plus Hostname verhindern Kollisionen
+  gleichnamiger Geräte;
 - idempotente Profilerstellung aus einem Host-Inventar;
 - mehrere Hardwareprofile pro Golden Image;
 - persistente Zuweisung über `<profile>/image.conf`;
@@ -342,7 +367,10 @@ Zusätzlich:
 - `make deb` ausführen;
 - Paketinhalt und Dateimodi mit `dpkg-deb -c` prüfen;
 - installierten Import mit `/opt/linuxmuster/bin/python3` prüfen;
-- generierte Hooks mit `/bin/sh -n` prüfen;
+- den vollständigen Hook gegen den reviewten SHA-256-Golden-Digest prüfen und
+  mit `/bin/sh -n` sowie BusyBox `ash -n` parsen;
+- den Hook unter `/bin/sh` mit Mock-rsync/DMI für das kanonische und das
+  Legacy-Task-/Markerpaar ausführen;
 - ein Upgrade über vorhandene Profile testen;
 - bestätigen, dass ein Upgrade ohne Admin-Aktion keine Hooks umschreibt;
 - die erste veröffentlichte Paketversion mit vollständigem
@@ -350,7 +378,7 @@ Zusätzlich:
 
 Akzeptanzkriterien:
 
-- alle 94 Tools-Tests sind grün;
+- alle 112 Tools-Tests sind grün;
 - gemischte oder ungültige Match-Schemata scheitern geschlossen;
 - Symlinks und Spezialdateien werden nicht verfolgt;
 - viele Profile eines Images erscheinen stabil sortiert im Hook;
@@ -451,6 +479,11 @@ DELETE /v1/linbo/drivers/profiles/{profile}/image
 DELETE /v1/linbo/drivers/profiles/{profile}
 ```
 
+Inventar-Lesezugriffe führen `school` als Queryparameter; die Erstellung aus
+Inventar trägt die Schule im Requestmodell. Die API validiert sie mit der
+vorhandenen linuxmuster-Schulprüfung, bevor sie an `LinboDriverManager`
+delegiert.
+
 Alle Routen verwenden:
 
 ```python
@@ -468,7 +501,10 @@ Der Router führt keine eigenen Dateisystemoperationen aus. Statuscodes:
 - 401 bei fehlender/ungültiger Authentifizierung oder einer von
   `RoleChecker("G")` abgelehnten Rolle im aktuellen `lmn74`-Vertrag;
 - 404 für fehlende Profile, Inventare oder Images;
-- 409 für Zuweisungs-, Ownership- oder Schreibkonflikte.
+- 409 für Profil-, Zuweisungs- oder Hook-Ownership-Konflikte;
+- 500 für Hook-Transaktionsfehler und Storage-Sicherheitsverletzungen; bei
+  Storage-Fehlern bleibt die Antwort absichtlich generisch und verrät keine
+  geschützten Serverpfade.
 
 ### Nicht in diesen PR
 
@@ -489,7 +525,7 @@ PYTHONPATH=usr/lib/python3/dist-packages \
 
 Zusätzlich prüfen:
 
-- 39 vorhandene Adaptertests;
+- 52 vorhandene API-Tests einschließlich echtem Tools-Exceptionvertrag;
 - globaler Administrator darf die Routen verwenden;
 - Schooladmin, Lehrkraft und andere Rollen dürfen sie nicht verwenden;
 - Router ist nach echtem App-Import in OpenAPI registriert;
@@ -519,11 +555,12 @@ LINBO 7.4.5 kann `.driverpostsync` bereits transportieren und ausführen:
 - `linbo_sync` führt zuerst den normalen Postsync und danach
   `/cache/<image>.driverpostsync` aus.
 
-Der Companion-Support wurde bereits mit dem früheren Upstream-PR 149
-eingeführt. Dieser verwendete zunächst `.treiberpostsync` im Merge-Commit
-`bc04d94`; die Commits `9449e6a` und `2439d67` vereinheitlichten Download und
-Aufruf anschließend auf den heutigen Namen `.driverpostsync`. Der neue PR darf
-diese Änderungen nicht erneut enthalten.
+Der Companion-Support wurde mit
+[`linuxmuster-linbo7`-PR #149](https://github.com/linuxmuster/linuxmuster-linbo7/pull/149)
+am 28. April 2026 gemergt (`bc04d94`). Nur der erste Commit verwendete kurz
+`.treiberpostsync`; vor dem Merge vereinheitlichten `9449e6a` und `2439d67`
+Download und Aufruf auf `.driverpostsync`. Der neue Bootstrap-PR darf diese
+bereits gemergten Änderungen nicht erneut enthalten.
 
 ### Ziel des neuen PRs
 
@@ -550,7 +587,7 @@ Neu:
 
 ```text
 src/serverfs/srv/linbo/linuxmuster-win/
-├── Install-LinboPatchlessTask.ps1
+├── Install-LinboDriverTask.ps1
 ├── install-linbo-driver-task.cmd
 └── README-driver-task.txt
 ```
@@ -558,7 +595,7 @@ src/serverfs/srv/linbo/linuxmuster-win/
 Quelle für den aktuellen Vertrag:
 
 ```text
-windows/Install-LinboPatchlessTask.ps1
+windows/Install-LinboDriverTask.ps1
 windows/pytests/test_bootstrap_contract.py
 ```
 
@@ -573,7 +610,7 @@ if errorlevel 1 (
   exit /b 1
 )
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass ^
-  -File "%~dp0Install-LinboPatchlessTask.ps1"
+  -File "%~dp0Install-LinboDriverTask.ps1"
 exit /b %errorlevel%
 ```
 
@@ -600,23 +637,23 @@ flowchart LR
 - `serverfs.env`, `debian/control`, `update-linbofs` und ein neuer Dienst
   müssen dafür nicht geändert werden.
 
-### Vertragsnamen im ersten MVP
+### Kanonische Vertragsnamen und Migration
 
-Der funktionsgeprüfte Hook erwartet derzeit:
+Neue Golden Images verwenden:
 
 ```text
-Task:    LINBO-Patchless-Driver-Install
-Marker:  C:\ProgramData\LINBO-Patchless\startup-task-ready
-Wert:    LINBO-Patchless SYSTEM startup task v1
-Runner:  C:\ProgramData\LINBO-Patchless\Invoke-DriverInstall.ps1
+Task:    LINBO-Driver-Install
+Marker:  C:\ProgramData\LINBO\Drivers\startup-task-ready
+Wert:    LINBO SYSTEM driver startup task v1
+Runner:  C:\ProgramData\LINBO\Drivers\Invoke-DriverInstall.ps1
 Payload: C:\Drivers\LINBO
 Batch:   C:\Drivers\LINBO\pnputil-install.cmd
 ```
 
-Diese Namen bleiben für den ersten MVP stabil. Eine neutrale Umbenennung muss
-atomar im Tools-Hook und im LINBO-Bootstrap erfolgen und alte Namen für eine
-Migration weiterhin erkennen. Ein einseitiges Rename würde vorhandene Golden
-Images brechen.
+Der Hook erkennt den bisherigen Task `LINBO-Patchless-Driver-Install` und den
+Marker unter `C:\ProgramData\LINBO-Patchless` weiterhin lesend. Der alte
+`Install-LinboPatchlessTask.ps1` ist nur ein Wrapper auf den kanonischen
+Installer; neue Hooks schreiben keine Patchless-Namen.
 
 ### Opt-in und Verhalten
 
@@ -641,7 +678,7 @@ Images brechen.
 
   ```bash
   dpkg-deb -c <paket.deb> | \
-    grep srv/linbo/linuxmuster-win/Install-LinboPatchlessTask.ps1
+    grep srv/linbo/linuxmuster-win/Install-LinboDriverTask.ps1
   ```
 
 - auf einem Testserver den Weg bis `C:\linuxmuster-win` prüfen;
@@ -1003,7 +1040,7 @@ der dann aktuelle Doku-Branch noch einmal zu prüfen.
 
   ```text
   LINBO-Client/Cache: /cache/linbo-driverpostsync.log
-  Windows-Client:     C:\ProgramData\LINBO-Patchless\driver-install.log
+  Windows-Client:     C:\ProgramData\LINBO\Drivers\driver-install.log
   ```
 
 - Bedeutung der akzeptierten `pnputil`-Ergebnisse 0, 259, 1641 und 3010;
@@ -1119,7 +1156,9 @@ werden:
 from linuxmusterTools.linbo import LinboDriverManager
 
 manager = LinboDriverManager()
-profile = manager.create_profile_from_inventory("client-01")
+profile = manager.create_profile_from_inventory(
+    "client-01", school="school-a"
+)
 manager.set_profile_image(profile["name"], "win11")
 ```
 
@@ -1130,7 +1169,8 @@ manager.set_profile_image(profile["name"], "win11")
 3. API-Paket mit harter Mindestversion des veröffentlichten Tools-Pakets
    veröffentlichen.
 4. WebUI-Paket auf dieselbe oder eine neuere Tools-Mindestversion setzen.
-5. Vor Migration den Standalone-Writer stoppen.
+5. Vor Migration den aktuellen Standalone-Writer `v1.1.2+lm73.1` stoppen;
+   `v1.1.1` ist nur der historische E2E-Datenvertrag.
 6. `/srv/linbo/drivers` und bestehende Image-Hooks sichern.
 7. Testing-Pakete installieren.
 8. Native Profile nur lesend prüfen.
@@ -1168,20 +1208,20 @@ werden capability-basiert abgelehnt oder in einem separaten Backport gelöst.
 
 ## 18. Konkrete nächste Schritte
 
-- [ ] Architektur-Issue mit den sieben Entscheidungen aus Abschnitt 4
+- [ ] Architektur-Issue mit den acht Entscheidungen aus Abschnitt 4
   eröffnen.
 - [ ] Fork/Branch `feature/linbo-driver-profiles` von aktuellem
   `linuxmuster-tools:lmn74` erstellen.
 - [ ] Tools-Overlay und Tests übernehmen.
 - [ ] `linbo/__init__.py`, README und Changelog ergänzen.
-- [ ] 94 Tests, Imports und Debian-Paketbau prüfen.
+- [ ] 112 Tests, Imports und Debian-Paketbau prüfen.
 - [ ] Tools-Core als Draft-PR eröffnen.
 - [ ] Parallel den Windows-Bootstrap in
   `linuxmuster-linbo7:main` integrieren und testen.
 - [ ] Erste veröffentlichte Tools-Version notieren.
 - [ ] API-Overlay übernehmen, Router registrieren und Debian-Abhängigkeit
   exakt setzen.
-- [ ] 39 API-Tests, Auth/RBAC, OpenAPI und Paketbau prüfen.
+- [ ] 52 API-Tests, Auth/RBAC, OpenAPI und Paketbau prüfen.
 - [ ] API-Core als PR eröffnen.
 - [ ] Eigenes Ajenti-Plugin `lmn_linbo_drivers` für die Profilverwaltung
   implementieren.
