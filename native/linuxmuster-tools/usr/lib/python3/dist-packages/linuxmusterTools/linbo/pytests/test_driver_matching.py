@@ -2,6 +2,7 @@ import pytest
 
 from linuxmusterTools.linbo.driver_matching import (
     MatchConfigError,
+    MatchRule,
     build_match_rule,
     matches_dmi,
     parse_match_conf,
@@ -75,10 +76,11 @@ def test_ignores_other_ini_sections_and_accepts_comments():
         "[Match]\n"
         "; administrator note\n"
         "vendor = Micro-Star International Co., Ltd.\n"
+        "product = *\n"
     )
 
     assert rule.vendor == "Micro-Star International Co., Ltd."
-    assert rule.products == ()
+    assert rule.products == ("*",)
 
 
 def test_serializer_always_writes_canonical_schema():
@@ -99,6 +101,17 @@ def test_structured_products_are_deduplicated_in_order():
     assert rule.products == ("5520", "5530")
 
 
+@pytest.mark.parametrize("products", [None, []])
+def test_structured_rules_require_an_explicit_product(products):
+    with pytest.raises(MatchConfigError, match="explicit wildcard"):
+        build_match_rule("Dell", products)
+
+
+def test_parsed_rules_require_an_explicit_product():
+    with pytest.raises(MatchConfigError, match="product = \\*"):
+        parse_match_conf("[match]\nvendor = Dell\n")
+
+
 @pytest.mark.parametrize(
     "value",
     ["Dell\nproduct = *", "Dell; rm -rf /", "Dell$USER", "Dell[abc]"],
@@ -117,8 +130,8 @@ def test_matching_semantics_are_exact_vendor_and_product_or_substrings():
     assert matches_dmi(rule, "LENOVO", "ThinkCentre M90") is False
 
 
-def test_matching_wildcards_and_unrestricted_product():
-    assert matches_dmi(build_match_rule("Dell"), "Dell", "Anything") is True
+def test_matching_wildcards_require_explicit_product_wildcard():
     assert matches_dmi(build_match_rule("*", ["Latitude"]), "Dell", "Latitude 5520") is True
     assert matches_dmi(build_match_rule("Dell", ["*"]), "Dell", "Anything") is True
     assert matches_dmi(build_match_rule("*", ["Never"]), "Dell", "Latitude") is False
+    assert matches_dmi(MatchRule(vendor="Dell", products=()), "Dell", "Anything") is False

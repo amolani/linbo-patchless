@@ -41,11 +41,14 @@ def test_create_profile_writes_canonical_match_atomically(tmp_path):
 
 def test_create_never_overwrites_existing_profile(tmp_path):
     manager = LinboDriverManager(tmp_path / "drivers")
-    manager.create_profile("Existing", "Original")
+    manager.create_profile("Existing", "Original", ["*"])
 
-    with pytest.raises(FileExistsError):
-        manager.create_profile("Existing", "Replacement")
+    with pytest.raises(drivers_module.DriverProfileExistsError) as error:
+        manager.create_profile("Existing", "Replacement", ["*"])
 
+    assert isinstance(error.value, drivers_module.DriverProfileConflictError)
+    assert isinstance(error.value, FileExistsError)
+    assert error.value.profile == "Existing"
     assert manager.get_profile("Existing")["matchConf"]["vendor"] == "Original"
 
 
@@ -80,7 +83,7 @@ def test_get_profile_reads_legacy_schema(tmp_path):
 def test_list_profiles_skips_incomplete_and_mixed_alias_profiles(tmp_path):
     base = tmp_path / "drivers"
     manager = LinboDriverManager(base)
-    manager.create_profile("Valid", "Dell")
+    manager.create_profile("Valid", "Dell", ["*"])
     (base / "Incomplete").mkdir()
     mixed = base / "Mixed"
     mixed.mkdir()
@@ -146,8 +149,8 @@ def test_invalid_image_does_not_mutate_legacy_match_rule(tmp_path):
     match_path.write_text(legacy, encoding="utf-8")
     manager = LinboDriverManager(drivers_base, images_base=tmp_path / "images")
 
-    with pytest.raises(ValueError, match="contain no dots"):
-        manager.set_profile_image("Legacy", "bad.image")
+    with pytest.raises(ValueError, match="dot-separated"):
+        manager.set_profile_image("Legacy", "bad..image")
 
     assert match_path.read_text(encoding="utf-8") == legacy
 
@@ -157,7 +160,7 @@ def test_update_missing_profile_raises_without_creating_it(tmp_path):
     manager = LinboDriverManager(base)
 
     with pytest.raises(FileNotFoundError):
-        manager.update_match("Missing", "Dell")
+        manager.update_match("Missing", "Dell", ["*"])
 
     assert not (base / "Missing").exists()
 
@@ -165,7 +168,7 @@ def test_update_missing_profile_raises_without_creating_it(tmp_path):
 def test_get_profile_lists_payload_but_excludes_profile_metadata(tmp_path):
     base = tmp_path / "drivers"
     manager = LinboDriverManager(base)
-    manager.create_profile("Payload", "Dell")
+    manager.create_profile("Payload", "Dell", ["*"])
     payload = base / "Payload" / "Network"
     payload.mkdir()
     (payload / "driver.inf").write_bytes(b"12345")
@@ -183,7 +186,7 @@ def test_get_profile_lists_payload_but_excludes_profile_metadata(tmp_path):
 def test_delete_profile_is_idempotent_for_missing_profile(tmp_path):
     manager = LinboDriverManager(tmp_path / "drivers")
 
-    manager.create_profile("DeleteMe", "Dell")
+    manager.create_profile("DeleteMe", "Dell", ["*"])
     assert manager.delete_profile("DeleteMe") is True
     assert manager.delete_profile("DeleteMe") is False
     assert manager.get_profile("DeleteMe") is None
@@ -205,7 +208,9 @@ def test_profile_symlink_is_never_followed(tmp_path):
     base = tmp_path / "drivers"
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "match.conf").write_text("[match]\nvendor = Dell\n", encoding="utf-8")
+    (outside / "match.conf").write_text(
+        "[match]\nvendor = Dell\nproduct = *\n", encoding="utf-8"
+    )
     base.mkdir()
     (base / "Linked").symlink_to(outside, target_is_directory=True)
     manager = LinboDriverManager(base)
@@ -302,7 +307,7 @@ def test_hook_facade_delegates_without_changing_return_contract(tmp_path, monkey
     profile = tmp_path / "drivers" / "Dell"
     profile.mkdir(parents=True)
     (profile / "match.conf").write_text(
-        "[match]\nvendor = Dell\n", encoding="utf-8"
+        "[match]\nvendor = Dell\nproduct = *\n", encoding="utf-8"
     )
     manager = drivers_module.LinboDriverManager(
         tmp_path / "drivers",
@@ -367,6 +372,7 @@ def test_assigned_profile_must_be_unassigned_before_delete(tmp_path):
     with pytest.raises(drivers_module.DriverProfileAssignedError) as error:
         manager.delete_profile("Dell")
 
+    assert isinstance(error.value, drivers_module.DriverProfileConflictError)
     assert isinstance(error.value, FileExistsError)
     assert error.value.profile == "Dell"
     assert error.value.image == "win11"
@@ -402,6 +408,7 @@ def test_inventory_facade_forwards_constructor_and_call_parameters(tmp_path, mon
     assert calls[-1] == {
         "hwinfo_dir": tmp_path / "hwinfo",
         "devices_csv": tmp_path / "devices.csv",
+        "school": "default-school",
         "stale_hours": "12.5",
         "include_devices": False,
     }
@@ -410,7 +417,7 @@ def test_inventory_facade_forwards_constructor_and_call_parameters(tmp_path, mon
     assert calls[-1]["include_devices"] is True
 
 
-def test_inventory_facade_preserves_environment_aware_devices_csv_default(
+def test_inventory_facade_preserves_native_school_devices_default(
     tmp_path,
     monkeypatch,
 ):
@@ -445,6 +452,50 @@ def test_inventory_lookup_is_case_insensitive_but_prefers_exact_case(monkeypatch
     assert manager.get_inventory("Client")["marker"] == "mixed"
     assert manager.get_inventory("client")["marker"] == "upper"
     assert manager.get_inventory("missing") is None
+
+
+def test_inventory_facade_forwards_school_and_accepts_school_local_hostname(
+    tmp_path,
+    monkeypatch,
+):
+    calls = []
+    inventory = {
+        "hostname": "school-b-Client-A",
+        "deviceHostname": "Client-A",
+        "school": "school-b",
+        "dmi": {"vendor": "Dell", "product": "Latitude 5520"},
+    }
+    monkeypatch.setattr(
+        drivers_module,
+        "list_server_hardware",
+        lambda **kwargs: calls.append(kwargs) or [inventory],
+    )
+    manager = drivers_module.LinboDriverManager(
+        tmp_path / "drivers",
+        devices_csv=None,
+    )
+
+    assert manager.get_inventory("client-a", school="school-b") == inventory
+    assert calls[-1]["school"] == "school-b"
+
+    created = manager.create_profile_from_inventory(
+        "Client-A",
+        school="school-b",
+    )
+    assert created["matchConf"]["products"] == ["Latitude 5520"]
+    assert calls[-1]["school"] == "school-b"
+
+
+def test_inventory_facade_rejects_unsafe_school_before_listing(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        drivers_module,
+        "list_server_hardware",
+        lambda **_kwargs: pytest.fail("unsafe school reached inventory reader"),
+    )
+    manager = drivers_module.LinboDriverManager(tmp_path / "drivers")
+
+    with pytest.raises(ValueError, match="school"):
+        manager.list_inventory(school="../school")
 
 
 def test_profile_name_suggestions_are_safe_and_deterministic():
@@ -508,7 +559,7 @@ def test_create_from_inventory_honors_explicit_profile_name(tmp_path, monkeypatc
     created = manager.create_profile_from_inventory("CLIENT-a", name="Room1-Dell")
 
     assert created["name"] == "Room1-Dell"
-    with pytest.raises(FileExistsError):
+    with pytest.raises(drivers_module.DriverProfileExistsError):
         manager.create_profile_from_inventory("client-a", name="Room1-Dell")
 
 
@@ -538,5 +589,10 @@ def test_create_from_inventory_raises_when_host_is_unknown(tmp_path, monkeypatch
     )
     manager = drivers_module.LinboDriverManager(tmp_path / "drivers")
 
-    with pytest.raises(FileNotFoundError, match="hardware inventory not found"):
-        manager.create_profile_from_inventory("missing")
+    with pytest.raises(drivers_module.DriverInventoryNotFoundError) as error:
+        manager.create_profile_from_inventory("missing", school="school-a")
+
+    assert isinstance(error.value, FileNotFoundError)
+    assert error.value.school == "school-a"
+    assert error.value.hostname == "missing"
+    assert str(error.value) == "hardware inventory not found: school-a/missing"

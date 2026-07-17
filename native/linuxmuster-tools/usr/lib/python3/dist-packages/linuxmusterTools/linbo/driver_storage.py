@@ -21,8 +21,11 @@ from typing import Iterator
 
 __all__ = [
     "StorageSecurityError",
+    "atomic_write",
     "atomic_write_text",
     "delete_profile_directory",
+    "file_lock",
+    "fsync_directory",
     "iter_profile_directories",
     "list_regular_files",
     "mutation_lock",
@@ -58,12 +61,14 @@ def validate_profile_name(name: str) -> str:
 
 def _ensure_base_directory(base: Path) -> Path:
     base = Path(base)
-    if os.path.lexists(base):
-        mode = base.lstat().st_mode
-        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
-            raise StorageSecurityError(f"driver base is not a real directory: {base}")
-    else:
-        base.mkdir(parents=True, mode=0o755)
+    if not os.path.lexists(base):
+        # ``exist_ok`` closes the normal first-writer race between API worker
+        # processes.  The lstat below still rejects a symlink or non-directory
+        # that won the race.
+        base.mkdir(parents=True, mode=0o755, exist_ok=True)
+    mode = base.lstat().st_mode
+    if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+        raise StorageSecurityError(f"driver base is not a real directory: {base}")
     return base
 
 
@@ -141,7 +146,9 @@ def read_text_limited(path: Path, max_bytes: int) -> str:
         os.close(file_fd)
 
 
-def _fsync_directory(directory: Path) -> None:
+def fsync_directory(directory: Path) -> None:
+    """Persist directory metadata after an atomic rename or unlink."""
+
     flags = os.O_RDONLY
     if hasattr(os, "O_DIRECTORY"):
         flags |= os.O_DIRECTORY
@@ -152,11 +159,15 @@ def _fsync_directory(directory: Path) -> None:
         os.close(directory_fd)
 
 
-def atomic_write_text(path: Path, content: str, mode: int = 0o644) -> None:
-    """Atomically replace a UTF-8 text file and remove failed temporaries."""
+def atomic_write(path: Path, content: str | bytes, mode: int = 0o644) -> None:
+    """Atomically replace a text or byte file and remove failed temporaries."""
 
-    if not isinstance(content, str):
-        raise TypeError("content must be a string")
+    if isinstance(content, str):
+        payload = content.encode("utf-8")
+    elif isinstance(content, bytes):
+        payload = content
+    else:
+        raise TypeError("content must be a string or bytes")
 
     target = Path(path)
     parent = target.parent
@@ -175,13 +186,14 @@ def atomic_write_text(path: Path, content: str, mode: int = 0o644) -> None:
     temporary = Path(temporary_name)
     try:
         os.fchmod(fd, mode)
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            fd = -1
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
+        offset = 0
+        while offset < len(payload):
+            offset += os.write(fd, payload[offset:])
+        os.fsync(fd)
+        os.close(fd)
+        fd = -1
         os.replace(temporary, target)
-        _fsync_directory(parent)
+        fsync_directory(parent)
     finally:
         if fd >= 0:
             os.close(fd)
@@ -191,28 +203,62 @@ def atomic_write_text(path: Path, content: str, mode: int = 0o644) -> None:
             pass
 
 
-@contextmanager
-def mutation_lock(base: Path) -> Iterator[Path]:
-    """Serialize profile mutations across API worker processes."""
+def atomic_write_text(path: Path, content: str, mode: int = 0o644) -> None:
+    """Atomically replace a UTF-8 text file and remove failed temporaries."""
 
-    directory = _ensure_base_directory(Path(base))
-    lock_path = directory / _LOCK_FILENAME
+    if not isinstance(content, str):
+        raise TypeError("content must be a string")
+    atomic_write(path, content, mode)
+
+
+@contextmanager
+def file_lock(lock_path: Path, *, create_parent: bool = False) -> Iterator[Path]:
+    """Hold an exclusive process lock on a real, non-symlink regular file."""
+
+    path = Path(lock_path)
+    parent = path.parent
+    if create_parent:
+        _ensure_base_directory(parent)
+    else:
+        try:
+            parent_mode = parent.lstat().st_mode
+        except FileNotFoundError:
+            raise StorageSecurityError(f"lock parent does not exist: {parent}") from None
+        if stat.S_ISLNK(parent_mode) or not stat.S_ISDIR(parent_mode):
+            raise StorageSecurityError(f"lock parent is not a real directory: {parent}")
+
     flags = os.O_CREAT | os.O_RDWR
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     try:
-        lock_fd = os.open(str(lock_path), flags, 0o600)
+        lock_fd = os.open(str(path), flags, 0o600)
     except OSError as exc:
-        raise StorageSecurityError(f"cannot open driver profile lock: {exc}") from exc
+        raise StorageSecurityError(f"cannot open lock file {path}: {exc}") from exc
 
+    locked = False
     try:
+        metadata = os.fstat(lock_fd)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise StorageSecurityError(f"lock is not a regular file: {path}")
+        os.fchmod(lock_fd, 0o600)
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        yield directory
+        locked = True
+        yield path
     finally:
-        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        if locked:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
+
+
+@contextmanager
+def mutation_lock(base: Path) -> Iterator[Path]:
+    """Serialize profile mutations across API worker processes."""
+
+    directory = _ensure_base_directory(Path(base))
+    with file_lock(directory / _LOCK_FILENAME):
+        yield directory
 
 
 def iter_profile_directories(base: Path) -> Iterator[Path]:
@@ -278,12 +324,12 @@ def delete_profile_directory(base: Path, name: str) -> None:
     profile = require_profile_directory(base, name)
     quarantine = Path(base) / f".{profile.name}.deleting-{uuid.uuid4().hex}"
     os.rename(profile, quarantine)
-    _fsync_directory(Path(base))
+    fsync_directory(Path(base))
     try:
         shutil.rmtree(quarantine)
-        _fsync_directory(Path(base))
+        fsync_directory(Path(base))
     except Exception:
         if not os.path.lexists(profile) and os.path.lexists(quarantine):
             os.rename(quarantine, profile)
-            _fsync_directory(Path(base))
+            fsync_directory(Path(base))
         raise

@@ -84,9 +84,15 @@ def _normalize_value(value: str, field: str, *, allow_empty: bool = False) -> st
 
 def _normalize_products(products: Sequence[str] | None) -> tuple[str, ...]:
     if products is None:
-        return ()
+        raise MatchConfigError(
+            "at least one product rule is required; use '*' for an explicit wildcard"
+        )
     if isinstance(products, (str, bytes)):
         raise MatchConfigError("products must be a sequence of strings")
+    if not products:
+        raise MatchConfigError(
+            "at least one product rule is required; use '*' for an explicit wildcard"
+        )
     if len(products) > MAX_PRODUCTS:
         raise MatchConfigError(
             f"too many product rules ({len(products)}, max {MAX_PRODUCTS})"
@@ -189,6 +195,10 @@ def parse_match_conf(content: str) -> MatchRule:
         raise MatchConfigError("missing [match] section")
     if vendor is None:
         raise MatchConfigError("missing vendor entry")
+    if not products:
+        raise MatchConfigError(
+            "missing product entry; use product = * for an explicit wildcard"
+        )
 
     return MatchRule(vendor=vendor, products=tuple(products), schema=schema or "canonical")
 
@@ -209,8 +219,9 @@ def matches_dmi(rule: MatchRule, sys_vendor: str, product_name: str) -> bool:
     """Return whether a normalized rule matches the supplied DMI values.
 
     Vendor comparison is exact and case-sensitive.  Product rules are
-    case-sensitive substring matches combined with OR.  An empty product list
-    means that every product of the matching vendor is accepted.
+    case-sensitive substring matches combined with OR.  Product matching is
+    fail-closed: only an explicit ``*`` accepts every product of a matching
+    vendor.
     """
 
     if not isinstance(rule, MatchRule):
@@ -223,7 +234,7 @@ def matches_dmi(rule: MatchRule, sys_vendor: str, product_name: str) -> bool:
     if rule.vendor != "*" and rule.vendor != current_vendor:
         return False
     if not rule.products:
-        return True
+        return False
     return any(
         product == "*" or product in current_product
         for product in rule.products

@@ -1,5 +1,7 @@
 import errno
+import hashlib
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -16,6 +18,7 @@ from linuxmusterTools.linbo.driver_hooks import (
     validate_image_name,
     validate_profile_name,
 )
+from linuxmusterTools.linbo.driver_storage import StorageSecurityError
 
 
 @pytest.fixture
@@ -43,7 +46,7 @@ def make_profile(drivers_root: Path, name: str, image: str | None = None) -> Pat
     profile_directory = drivers_root / name
     profile_directory.mkdir()
     (profile_directory / "match.conf").write_text(
-        "[match]\nvendor = Fixture\n", encoding="utf-8"
+        "[match]\nvendor = Fixture\nproduct = *\n", encoding="utf-8"
     )
     if image is not None:
         (profile_directory / "image.conf").write_text(
@@ -58,13 +61,19 @@ def hook_path(image_directory: Path) -> Path:
 
 
 def assert_shell_syntax(path: Path) -> None:
-    result = subprocess.run(
-        ["/bin/sh", "-n", os.fspath(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
+    interpreters = [["/bin/sh", "-n", os.fspath(path)]]
+    busybox = shutil.which("busybox")
+    if busybox is not None:
+        interpreters.append([busybox, "sh", "-n", os.fspath(path)])
+
+    for command in interpreters:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"{command[0]}: {result.stderr}"
 
 
 def test_multi_profile_hook_is_complete_sorted_executable_and_shell_valid(
@@ -96,7 +105,15 @@ def test_multi_profile_hook_is_complete_sorted_executable_and_shell_valid(
     assert 'if "%%LINBO_RC%%"=="259" goto no_action' in content
     assert 'if "%%LINBO_RC%%"=="1641" goto success' in content
     assert 'if "%%LINBO_RC%%"=="3010" goto success' in content
+    assert "FOUND_PRODUCT=0" in content
+    assert '[ "$FOUND_PRODUCT" != "1" ]' in content
+    assert "no product restriction" not in content
+    assert 'if [ "$FOUND_MATCH_SECTION" = "1" ]; then' in content
+    assert 'SECTION_NAME=${line#\\[}' in content
+    assert '""|*[!a-zA-Z0-9_.-]*)' in content
+    assert "LINBO SYSTEM driver startup task v1" in content
     assert "LINBO-Patchless SYSTEM startup task v1" in content
+    assert "LINBO-Driver-Install" in content
     assert '"!LinboDriverInstall"="cmd.exe /d /s /c C:\\\\Drivers' in content
     assert 'return "$DRIVERPOSTSYNC_RC"' in content
     assert stat.S_IMODE(generated.stat().st_mode) == 0o755
@@ -136,6 +153,21 @@ def test_rendering_is_deterministic_and_deduplicates_profiles() -> None:
     assert 'DRIVERPOSTSYNC_PROFILES="alpha Beta Zulu"' in first
     assert "@@IMAGE@@" not in first
     assert "@@PROFILE" not in first
+
+
+def test_full_hook_matches_reviewed_golden_digest() -> None:
+    rendered = render_driverpostsync(
+        "win11.24.04",
+        ["Zulu", "alpha", "Beta", "alpha"],
+    )
+    fixture = (
+        Path(__file__).with_name("fixtures")
+        / "win11-multi-profile.driverpostsync.sha256"
+    )
+
+    assert hashlib.sha256(rendered.encode("utf-8")).hexdigest() == (
+        fixture.read_text(encoding="ascii").strip()
+    )
 
 
 def test_assignment_move_and_removal_regenerate_all_affected_hooks(
@@ -250,7 +282,7 @@ def test_atomic_replace_failure_keeps_previous_hook_and_removes_temporary_file(
         manager.regenerate_postsync("win11")
 
     assert generated.read_bytes() == previous
-    assert list(image_directory.glob(f".{generated.name}.tmp.*")) == []
+    assert list(image_directory.glob(f".{generated.name}.tmp-*")) == []
 
 
 def test_traversal_profile_image_and_hook_symlinks_are_rejected(
@@ -260,12 +292,19 @@ def test_traversal_profile_image_and_hook_symlinks_are_rejected(
     manager, drivers_root, images_root = hook_environment
     with pytest.raises(ValueError):
         validate_profile_name("../escape")
-    with pytest.raises(ValueError):
-        validate_image_name("win11.qcow2")
+    assert validate_image_name("win11.24.04") == "win11.24.04"
+    assert validate_image_name("_recovery.-staged") == "_recovery.-staged"
+    assert validate_image_name(".recovery") == ".recovery"
+    assert validate_image_name("win11.") == "win11."
+    for invalid_image in ("../escape", "win11..24", "win11/24", "win11\\24"):
+        with pytest.raises(ValueError):
+            validate_image_name(invalid_image)
 
     outside_profile = tmp_path / "outside-profile"
     outside_profile.mkdir()
-    (outside_profile / "match.conf").write_text("[match]\nvendor = X\n", encoding="utf-8")
+    (outside_profile / "match.conf").write_text(
+        "[match]\nvendor = X\nproduct = *\n", encoding="utf-8"
+    )
     (drivers_root / "LinkedProfile").symlink_to(outside_profile, target_is_directory=True)
     make_image(images_root, "realimage")
     with pytest.raises(ValueError):
@@ -303,9 +342,8 @@ def test_symlinked_lock_file_is_never_followed(
         lock_path=lock_link,
     )
 
-    with pytest.raises(OSError) as error:
+    with pytest.raises(StorageSecurityError, match="cannot open lock file"):
         manager.regenerate_postsync("win11")
-    assert error.value.errno == errno.ELOOP
     assert outside.read_text(encoding="utf-8") == "unchanged"
 
 
@@ -331,9 +369,7 @@ def test_list_available_images_returns_only_real_complete_qcow2_bases(
     incomplete.mkdir()
     (incomplete / "different.qcow2").write_bytes(b"wrong basename")
 
-    dotted = images_root / "win.11"
-    dotted.mkdir()
-    (dotted / "win.11.qcow2").write_bytes(b"dotted")
+    make_image(images_root, "win.11")
 
     for housekeeping in ("tmp", "backups"):
         directory = images_root / housekeeping
@@ -353,6 +389,7 @@ def test_list_available_images_returns_only_real_complete_qcow2_bases(
 
     assert manager.list_available_images() == [
         {"name": "Alpha", "filename": "Alpha.qcow2"},
+        {"name": "win.11", "filename": "win.11.qcow2"},
         {"name": "zeta", "filename": "zeta.qcow2"},
     ]
 

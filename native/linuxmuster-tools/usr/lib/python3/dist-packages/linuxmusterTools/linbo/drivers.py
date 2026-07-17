@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .driver_hooks import LinboDriverHookManager, validate_image_name
-from .driver_inventory import list_server_hardware
+from .driver_inventory import DEFAULT_SCHOOL, list_server_hardware, validate_school_name
 from .driver_matching import (
     MAX_MATCH_CONF_BYTES,
     MatchConfigError,
@@ -38,7 +38,13 @@ from .driver_storage import (
 )
 
 
-__all__ = ["DriverProfileAssignedError", "LinboDriverManager"]
+__all__ = [
+    "DriverInventoryNotFoundError",
+    "DriverProfileConflictError",
+    "DriverProfileExistsError",
+    "DriverProfileAssignedError",
+    "LinboDriverManager",
+]
 
 
 logger = logging.getLogger(__name__)
@@ -55,7 +61,28 @@ IMAGE_CONF_FILENAME = "image.conf"
 _DEFAULT_DEVICES_CSV_SETTING = object()
 
 
-class DriverProfileAssignedError(FileExistsError):
+class DriverInventoryNotFoundError(FileNotFoundError):
+    """Raised when a host has no LINBO inventory in the selected school."""
+
+    def __init__(self, school: str, hostname: str) -> None:
+        super().__init__(f"hardware inventory not found: {school}/{hostname}")
+        self.school = school
+        self.hostname = hostname
+
+
+class DriverProfileConflictError(FileExistsError):
+    """Base class for expected, administrator-resolvable profile conflicts."""
+
+
+class DriverProfileExistsError(DriverProfileConflictError):
+    """Raised when creating a profile would replace an existing path."""
+
+    def __init__(self, profile: str) -> None:
+        super().__init__(f"driver profile already exists: {profile}")
+        self.profile = profile
+
+
+class DriverProfileAssignedError(DriverProfileConflictError):
     """Raised when deleting a profile would orphan its published image hook."""
 
     def __init__(self, profile: str, image: str) -> None:
@@ -95,19 +122,26 @@ class LinboDriverManager:
             self.devices_csv = Path(devices_csv) if devices_csv is not None else None
         self.stale_hours = stale_hours
 
-    def list_inventory(self, include_devices: bool = False) -> list[dict]:
+    def list_inventory(
+        self,
+        include_devices: bool = False,
+        *,
+        school: str = DEFAULT_SCHOOL,
+    ) -> list[dict]:
         """Return server-side LINBO inventories using manager configuration."""
 
         if not isinstance(include_devices, bool):
             raise ValueError("include_devices must be a boolean")
+        safe_school = validate_school_name(school)
         inventory_options = {
             "hwinfo_dir": self.hwinfo_dir,
+            "school": safe_school,
             "stale_hours": self.stale_hours,
             "include_devices": include_devices,
         }
-        # Omitting this keyword preserves driver_inventory's distinction
-        # between its environment-aware default and an explicit ``None``
-        # (which disables the optional devices.csv join).
+        # Omitting this keyword selects the native school-aware ``Devices``
+        # provider. An explicit ``None`` disables metadata and filtering for
+        # low-level diagnostics only.
         if self.devices_csv is not _DEFAULT_DEVICES_CSV_SETTING:
             inventory_options["devices_csv"] = self.devices_csv
         return list_server_hardware(
@@ -118,24 +152,31 @@ class LinboDriverManager:
         self,
         hostname: str,
         include_devices: bool = True,
+        *,
+        school: str = DEFAULT_SCHOOL,
     ) -> dict | None:
-        """Find one inventory by hostname, case-insensitively."""
+        """Find one school-scoped inventory by hostname, case-insensitively."""
 
         if not isinstance(hostname, str) or not hostname.strip():
             raise ValueError("hostname must not be empty")
         query = hostname.strip()
-        inventories = self.list_inventory(include_devices=include_devices)
+        inventories = self.list_inventory(
+            include_devices=include_devices,
+            school=school,
+        )
 
-        # Prefer an exact spelling if files differing only by case coexist;
-        # otherwise retain the inventory module's deterministic sort order.
-        for inventory in inventories:
-            if inventory.get("hostname") == query:
-                return inventory
+        # Prefer exact global and school-local spellings; otherwise retain the
+        # inventory module's deterministic sort order for case-folded matches.
+        for key in ("hostname", "deviceHostname"):
+            for inventory in inventories:
+                if inventory.get(key) == query:
+                    return inventory
         folded = query.casefold()
-        for inventory in inventories:
-            candidate = inventory.get("hostname")
-            if isinstance(candidate, str) and candidate.casefold() == folded:
-                return inventory
+        for key in ("hostname", "deviceHostname"):
+            for inventory in inventories:
+                candidate = inventory.get(key)
+                if isinstance(candidate, str) and candidate.casefold() == folded:
+                    return inventory
         return None
 
     @staticmethod
@@ -195,6 +236,8 @@ class LinboDriverManager:
         self,
         hostname: str,
         name: str | None = None,
+        *,
+        school: str = DEFAULT_SCHOOL,
     ) -> dict:
         """Create a profile from a stored client inventory.
 
@@ -203,9 +246,14 @@ class LinboDriverManager:
         supplied name retains the strict ``create_profile`` semantics.
         """
 
-        inventory = self.get_inventory(hostname, include_devices=False)
+        safe_school = validate_school_name(school)
+        inventory = self.get_inventory(
+            hostname,
+            include_devices=False,
+            school=safe_school,
+        )
         if inventory is None:
-            raise FileNotFoundError(f"hardware inventory not found: {hostname}")
+            raise DriverInventoryNotFoundError(safe_school, hostname.strip())
 
         dmi = inventory.get("dmi")
         vendor = dmi.get("vendor") if isinstance(dmi, dict) else None
@@ -248,7 +296,7 @@ class LinboDriverManager:
         for candidate in candidates:
             try:
                 return self.create_profile(candidate, vendor, [product])
-            except FileExistsError:
+            except DriverProfileExistsError:
                 # Another API worker may have created the candidate after the
                 # read above.  Accept it only if its match is exactly ours.
                 state, profile = self._inspect_dmi_candidate(
@@ -257,7 +305,7 @@ class LinboDriverManager:
                 if state == "matching" and profile is not None:
                     return profile
 
-        raise FileExistsError(
+        raise DriverProfileConflictError(
             f"deterministic DMI profile names are occupied: {fallback}"
         )
 
@@ -386,8 +434,13 @@ class LinboDriverManager:
         with mutation_lock(self.base):
             target = profile_path(self.base, safe_name)
             if os.path.lexists(target):
-                raise FileExistsError(f"driver profile already exists: {safe_name}")
-            target.mkdir(mode=0o755)
+                raise DriverProfileExistsError(safe_name)
+            try:
+                target.mkdir(mode=0o755)
+            except FileExistsError as exc:
+                # A non-cooperating writer can race the shared lock. Expose
+                # the same stable domain error as the preflight check.
+                raise DriverProfileExistsError(safe_name) from exc
             try:
                 atomic_write_text(target / MATCH_CONF_FILENAME, content, mode=0o644)
             except Exception:

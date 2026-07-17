@@ -1,13 +1,24 @@
+import multiprocessing
+from pathlib import Path
+
 import pytest
 
 import linuxmusterTools.linbo.driver_storage as storage
 from linuxmusterTools.linbo.driver_storage import (
     StorageSecurityError,
+    atomic_write,
     atomic_write_text,
+    file_lock,
     list_regular_files,
     read_text_limited,
     validate_profile_name,
 )
+
+
+def _hold_lock(lock_path: str, entered, release) -> None:
+    with file_lock(Path(lock_path)):
+        entered.set()
+        release.wait(timeout=5)
 
 
 def test_atomic_write_creates_complete_file_with_requested_mode(tmp_path):
@@ -18,6 +29,15 @@ def test_atomic_write_creates_complete_file_with_requested_mode(tmp_path):
     assert target.read_text(encoding="utf-8") == "[match]\nvendor = Dell\n"
     assert target.stat().st_mode & 0o777 == 0o640
     assert list(tmp_path.glob(".match.conf.tmp-*")) == []
+
+
+def test_atomic_write_supports_exact_binary_restore_payloads(tmp_path):
+    target = tmp_path / "image.conf"
+
+    atomic_write(target, b"image = win11\n", mode=0o600)
+
+    assert target.read_bytes() == b"image = win11\n"
+    assert target.stat().st_mode & 0o777 == 0o600
 
 
 def test_failed_replace_preserves_original_and_cleans_temporary(tmp_path, monkeypatch):
@@ -46,6 +66,48 @@ def test_atomic_write_refuses_symlink_target(tmp_path):
         atomic_write_text(target, "changed")
 
     assert outside.read_text(encoding="utf-8") == "unchanged"
+
+
+def test_file_lock_never_follows_a_symlink(tmp_path):
+    outside = tmp_path / "outside-lock"
+    outside.write_text("unchanged", encoding="utf-8")
+    linked_lock = tmp_path / "linked-lock"
+    linked_lock.symlink_to(outside)
+
+    with pytest.raises(StorageSecurityError, match="cannot open lock file"):
+        with file_lock(linked_lock):
+            pass
+
+    assert outside.read_text(encoding="utf-8") == "unchanged"
+
+
+def test_file_lock_serializes_independent_worker_processes(tmp_path):
+    context = multiprocessing.get_context("fork")
+    lock_path = tmp_path / "workers.lock"
+    first_entered = context.Event()
+    second_entered = context.Event()
+    release = context.Event()
+    first = context.Process(
+        target=_hold_lock,
+        args=(str(lock_path), first_entered, release),
+    )
+    second = context.Process(
+        target=_hold_lock,
+        args=(str(lock_path), second_entered, release),
+    )
+
+    first.start()
+    assert first_entered.wait(timeout=2)
+    second.start()
+    assert not second_entered.wait(timeout=0.2)
+
+    release.set()
+    assert second_entered.wait(timeout=2)
+    first.join(timeout=2)
+    second.join(timeout=2)
+
+    assert first.exitcode == 0
+    assert second.exitcode == 0
 
 
 def test_bounded_reader_rejects_oversized_file(tmp_path):

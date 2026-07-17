@@ -2,11 +2,14 @@ import errno
 import gzip
 import logging
 import os
+import sys
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
+import linuxmusterTools.linbo.driver_inventory as inventory_module
 from linuxmusterTools.linbo.driver_inventory import (
     InventoryFileError,
     list_server_hardware,
@@ -14,6 +17,7 @@ from linuxmusterTools.linbo.driver_inventory import (
     parse_dmi,
     parse_hardware_devices,
     read_server_hardware_file,
+    validate_school_name,
 )
 
 
@@ -226,6 +230,77 @@ def test_list_joins_metadata_and_reports_age_and_staleness(
     assert len(result["devices"]) == 2
 
 
+def test_native_devices_provider_is_school_scoped_and_uses_global_log_names(
+    inventory_paths: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inventory_dir, _ = inventory_paths
+    write_inventory(inventory_dir, "client")
+    write_inventory(inventory_dir, "school-b-client")
+    write_inventory(inventory_dir, "unmanaged")
+    calls: list[str] = []
+
+    class FakeDevices:
+        def __init__(self, school: str) -> None:
+            calls.append(school)
+            self.devices = [
+                {
+                    "hostname": "client",
+                    "room": f"room-{school}",
+                    "group": f"group-{school}",
+                    "mac": "AA:BB:CC:DD:EE:FF",
+                    "ip": "10.0.0.42",
+                }
+            ]
+
+    devices_module = types.ModuleType("linuxmusterTools.devices")
+    devices_module.Devices = FakeDevices
+    monkeypatch.setitem(sys.modules, "linuxmusterTools.devices", devices_module)
+    default_inventory = list_server_hardware(
+        hwinfo_dir=inventory_dir,
+        school="default-school",
+        include_devices=False,
+    )
+    branch_inventory = list_server_hardware(
+        hwinfo_dir=inventory_dir,
+        school="school-b",
+        include_devices=False,
+    )
+
+    assert calls == ["default-school", "school-b"]
+    assert [entry["hostname"] for entry in default_inventory] == ["client"]
+    assert default_inventory[0]["deviceHostname"] == "client"
+    assert default_inventory[0]["school"] == "default-school"
+    assert default_inventory[0]["room"] == "room-default-school"
+    assert [entry["hostname"] for entry in branch_inventory] == [
+        "school-b-client"
+    ]
+    assert branch_inventory[0]["deviceHostname"] == "client"
+    assert branch_inventory[0]["school"] == "school-b"
+    assert branch_inventory[0]["room"] == "room-school-b"
+
+
+@pytest.mark.parametrize("school", ["../school", "school/name", "school.name", ""])
+def test_school_name_validation_rejects_unsafe_components(school: str) -> None:
+    with pytest.raises(ValueError, match="school"):
+        validate_school_name(school)
+
+
+def test_native_school_metadata_failure_exposes_no_other_school_inventory(
+    inventory_paths: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inventory_dir, _ = inventory_paths
+    write_inventory(inventory_dir, "client")
+    monkeypatch.setattr(
+        inventory_module,
+        "_load_school_device_metadata",
+        lambda _school: {},
+    )
+
+    assert list_server_hardware(hwinfo_dir=inventory_dir) == []
+
+
 def test_list_can_omit_device_details_but_keeps_count(
     inventory_paths: tuple[Path, Path],
 ) -> None:
@@ -251,10 +326,12 @@ def test_list_uses_environment_overrides_and_stable_casefold_order(
     write_inventory(inventory_dir, "Alpha")
     devices_csv.write_text("room;Alpha;group;aa:bb;10.0.0.1\n", encoding="utf-8")
     monkeypatch.setenv("LINBO_HWINFO_DIR", str(inventory_dir))
-    monkeypatch.setenv("LINBO_DEVICES_CSV", str(devices_csv))
     monkeypatch.setenv("HWINFO_STALE_HOURS", "0")
 
-    inventories = list_server_hardware(now=datetime.now(timezone.utc).timestamp() + 1)
+    inventories = list_server_hardware(
+        devices_csv=devices_csv,
+        now=datetime.now(timezone.utc).timestamp() + 1,
+    )
 
     assert [entry["hostname"] for entry in inventories] == ["Alpha", "zeta"]
     assert all(entry["stale"] for entry in inventories)

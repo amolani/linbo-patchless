@@ -3,7 +3,8 @@
 LINBO writes one ``<hostname>_hwinfo.gz`` file per client below
 ``/var/log/linuxmuster/linbo``.  This module reads those files without invoking
 external commands and optionally joins the host metadata from Sophomorix'
-``devices.csv``.
+school-specific ``Devices`` provider. Explicit CSV paths remain available for
+isolated tests and migration tooling.
 
 The result dictionaries deliberately retain the camelCase field names of the
 proven Patchless API contract.  This keeps the Python port data-compatible
@@ -29,7 +30,7 @@ from typing import Any, Mapping
 logger = logging.getLogger(__name__)
 
 DEFAULT_HWINFO_DIR = "/var/log/linuxmuster/linbo"
-DEFAULT_DEVICES_CSV = "/etc/linuxmuster/sophomorix/default-school/devices.csv"
+DEFAULT_SCHOOL = "default-school"
 DEFAULT_STALE_HOURS = 7 * 24
 
 # Real inventories are normally well below one MiB.  These limits leave ample
@@ -43,6 +44,7 @@ READ_CHUNK_BYTES = 64 * 1024
 INVENTORY_FILE_RE = re.compile(
     r"^([A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?)_hwinfo\.gz$"
 )
+_SCHOOL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
 _DMI_TYPE_RE = re.compile(
     r"^[ \t]*type[ \t]+0x([0-9a-f]+)\b.*$", re.IGNORECASE | re.MULTILINE
 )
@@ -56,6 +58,25 @@ _SUMMARY_BLOCK_HEADER_RE = re.compile(
 )
 
 _DEFAULT_CSV = object()
+
+
+def validate_school_name(school: str) -> str:
+    """Validate a school identifier before passing it to ``Devices``.
+
+    Existence is intentionally an API/LDAP concern.  The tools layer still
+    rejects unsafe path components so direct callers cannot make
+    ``Devices(school)`` traverse outside Sophomorix' school tree.
+    """
+
+    if not isinstance(school, str):
+        raise ValueError("school must be a string")
+    normalized = school.strip()
+    if not _SCHOOL_NAME_RE.fullmatch(normalized):
+        raise ValueError(
+            "school must start with an alphanumeric character, contain only "
+            "[A-Za-z0-9_-], and be at most 100 characters long"
+        )
+    return normalized
 
 
 class InventoryFileError(OSError):
@@ -385,6 +406,83 @@ def parse_devices_csv(text: str) -> dict[str, dict[str, str | None]]:
     return devices
 
 
+def _inventory_hostname(school: str, device_hostname: str) -> str:
+    """Return the globally unique hostname used by LINBO log uploads."""
+
+    if school == DEFAULT_SCHOOL:
+        return device_hostname
+    return f"{school}-{device_hostname}"
+
+
+def _metadata_from_device_records(
+    records: Any,
+    school: str,
+) -> dict[str, dict[str, str | None]]:
+    """Normalize upstream ``Devices(school).devices`` records.
+
+    Secondary-school LINBO clients use ``<school>-<hostname>`` as their global
+    DNS/log name while their school-local devices.csv entry retains only
+    ``hostname``.  Keying by the global name prevents identical local hostnames
+    in two schools from ever being joined to the wrong inventory.
+    """
+
+    metadata: dict[str, dict[str, str | None]] = {}
+    for record in records:
+        if not isinstance(record, Mapping):
+            continue
+        raw_hostname = record.get("hostname")
+        if not isinstance(raw_hostname, str) or not raw_hostname.strip():
+            continue
+        device_hostname = raw_hostname.strip()
+        inventory_hostname = _inventory_hostname(school, device_hostname)
+        if INVENTORY_FILE_RE.fullmatch(f"{inventory_hostname}_hwinfo.gz") is None:
+            logger.warning(
+                "Ignoring invalid LINBO device hostname %r in school %s",
+                device_hostname,
+                school,
+            )
+            continue
+
+        def optional_text(key: str) -> str | None:
+            value = record.get(key)
+            if not isinstance(value, str):
+                return None
+            normalized = value.strip()
+            return normalized or None
+
+        mac = optional_text("mac")
+        metadata[inventory_hostname.casefold()] = {
+            "room": optional_text("room"),
+            "hostname": device_hostname,
+            "group": optional_text("group"),
+            "mac": mac.lower() if mac else None,
+            "ip": optional_text("ip"),
+            "school": school,
+            "inventoryHostname": inventory_hostname,
+        }
+    return metadata
+
+
+def _load_school_device_metadata(
+    school: str,
+) -> dict[str, dict[str, str | None]]:
+    """Load one school's native host records through linuxmuster-tools."""
+
+    try:
+        from linuxmusterTools.devices import Devices
+
+        return _metadata_from_device_records(Devices(school=school).devices, school)
+    except (ImportError, OSError, ValueError) as error:
+        # Native school metadata is authoritative. Returning an empty mapping
+        # makes the caller expose no cross-school inventories if it is missing.
+        logger.warning(
+            "Could not load linuxmuster devices for school %s: %s",
+            school,
+            error,
+        )
+        return {}
+
+
 def _load_devices_csv(
     csv_path: os.PathLike[str] | str | None,
     max_bytes: int,
@@ -432,6 +530,7 @@ def list_server_hardware(
     *,
     hwinfo_dir: os.PathLike[str] | str | None = None,
     devices_csv: os.PathLike[str] | str | None | object = _DEFAULT_CSV,
+    school: str = DEFAULT_SCHOOL,
     stale_hours: float | str | None = None,
     max_compressed_bytes: int = MAX_COMPRESSED_BYTES,
     max_uncompressed_bytes: int = MAX_UNCOMPRESSED_BYTES,
@@ -443,19 +542,22 @@ def list_server_hardware(
 
     Corrupt, oversized, disappearing, or otherwise unreadable individual files
     are logged and skipped.  One bad client therefore cannot break the full
-    inventory view.  Passing ``devices_csv=None`` explicitly disables the
-    optional Sophomorix metadata join.
+    inventory view.  By default the school-scoped native ``Devices`` provider
+    supplies authoritative host metadata and filters out other schools.
+    Passing ``devices_csv=None`` explicitly disables metadata and school
+    filtering for low-level diagnostics.
     """
 
+    configured_school = validate_school_name(school)
     configured_hwinfo_dir = _lexical_absolute(
         hwinfo_dir or os.environ.get("LINBO_HWINFO_DIR") or DEFAULT_HWINFO_DIR
     )
     if devices_csv is _DEFAULT_CSV:
-        configured_devices_csv: os.PathLike[str] | str | None = (
-            os.environ.get("LINBO_DEVICES_CSV") or DEFAULT_DEVICES_CSV
-        )
+        configured_devices_csv: os.PathLike[str] | str | None = None
+        native_school_scope = True
     else:
         configured_devices_csv = devices_csv  # type: ignore[assignment]
+        native_school_scope = False
 
     configured_stale_hours = _non_negative_number(
         stale_hours if stale_hours is not None else os.environ.get("HWINFO_STALE_HOURS"),
@@ -476,7 +578,19 @@ def list_server_hardware(
         )
         return []
 
-    host_metadata = _load_devices_csv(configured_devices_csv, max_devices_csv_bytes)
+    if native_school_scope:
+        host_metadata = _load_school_device_metadata(configured_school)
+    elif configured_devices_csv is None:
+        host_metadata = {}
+    else:
+        parsed_csv = _load_devices_csv(
+            configured_devices_csv,
+            max_devices_csv_bytes,
+        )
+        host_metadata = _metadata_from_device_records(
+            parsed_csv.values(),
+            configured_school,
+        )
     inventories: list[dict[str, Any]] = []
 
     for entry in entries:
@@ -490,6 +604,9 @@ def list_server_hardware(
             continue
 
         hostname = filename_match.group(1)
+        metadata = host_metadata.get(hostname.casefold(), {})
+        if native_school_scope and not metadata:
+            continue
         file_path = configured_hwinfo_dir / entry.name
         try:
             text, file_stat = read_server_hardware_file(
@@ -499,11 +616,12 @@ def list_server_hardware(
             )
             captured_at_ms = int(file_stat.st_mtime * 1000)
             age_ms = max(0, now_ms - captured_at_ms)
-            metadata = host_metadata.get(hostname.lower(), {})
             devices = parse_hardware_devices(text)
 
             inventory: dict[str, Any] = {
                 "hostname": hostname,
+                "deviceHostname": metadata.get("hostname") or hostname,
+                "school": configured_school,
                 "room": metadata.get("room"),
                 "group": metadata.get("group"),
                 "mac": metadata.get("mac"),
@@ -526,12 +644,13 @@ def list_server_hardware(
 
 __all__ = [
     "DEFAULT_HWINFO_DIR",
-    "DEFAULT_DEVICES_CSV",
+    "DEFAULT_SCHOOL",
     "DEFAULT_STALE_HOURS",
     "MAX_COMPRESSED_BYTES",
     "MAX_UNCOMPRESSED_BYTES",
     "MAX_DEVICES_CSV_BYTES",
     "InventoryFileError",
+    "validate_school_name",
     "parse_dmi",
     "parse_hardware_devices",
     "parse_devices_csv",
