@@ -5,9 +5,12 @@ All profile validation, match.conf parsing and filesystem mutations live in
 authentication, request models, status codes and exception translation.
 """
 
+from typing import NamedTuple
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from security import AuthenticatedUser, RoleChecker
+from utils.checks import check_valid_school_or_404
 
 from .linbo_driver_schemas import (
     LinboDriverMatchUpdate,
@@ -22,6 +25,69 @@ router = APIRouter(
     tags=["LINBO"],
     responses={404: {"description": "Not found"}},
 )
+
+
+class _DriverErrorTypes(NamedTuple):
+    inventory_not_found: type[Exception]
+    profile_conflict: type[Exception]
+    profile_assigned: type[Exception]
+    hook_ownership: type[Exception]
+    hook_transaction: type[Exception]
+    storage_security: type[Exception]
+
+
+def _get_driver_error_types() -> _DriverErrorTypes:
+    """Load the tools contract lazily, like :func:`get_driver_manager`."""
+
+    from linuxmusterTools.linbo.driver_hooks import (
+        DriverHookOwnershipError,
+        DriverHookTransactionError,
+    )
+    from linuxmusterTools.linbo.drivers import (
+        DriverInventoryNotFoundError,
+        DriverProfileAssignedError,
+        DriverProfileConflictError,
+    )
+    from linuxmusterTools.linbo.driver_storage import StorageSecurityError
+
+    return _DriverErrorTypes(
+        inventory_not_found=DriverInventoryNotFoundError,
+        profile_conflict=DriverProfileConflictError,
+        profile_assigned=DriverProfileAssignedError,
+        hook_ownership=DriverHookOwnershipError,
+        hook_transaction=DriverHookTransactionError,
+        storage_security=StorageSecurityError,
+    )
+
+
+def _raise_hook_http_error(
+    exc: Exception,
+    errors: _DriverErrorTypes,
+) -> None:
+    """Translate only public, expected hook-domain failures to HTTP.
+
+    Ownership conflicts are actionable by an administrator and therefore use
+    409. Other transactional publication failures are server errors. Keeping
+    that distinction prevents arbitrary ``RuntimeError`` instances from being
+    mislabeled as client conflicts.
+    """
+
+    if isinstance(exc, errors.hook_ownership):
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if isinstance(exc, errors.hook_transaction):
+        if isinstance(exc.cause, errors.hook_ownership):
+            raise HTTPException(status_code=409, detail=str(exc.cause)) from exc
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    raise exc
+
+
+def _raise_storage_http_error(exc: Exception) -> None:
+    """Return a generic 500 response without exposing protected server paths."""
+
+    raise HTTPException(
+        status_code=500,
+        detail="LINBO driver storage safety check failed",
+    ) from exc
 
 
 def get_driver_manager():
@@ -62,19 +128,16 @@ def reconcile_driver_hooks(
     - global-administrators
     """
 
-    try:
-        return manager.reconcile_driver_hooks()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (FileExistsError, RuntimeError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Reconciliation is intentionally a best-effort batch operation. Expected
+    # per-image/profile failures are returned in the result's ``failed`` list;
+    # unexpected process-level failures must remain HTTP 500 errors.
+    return manager.reconcile_driver_hooks()
 
 
 @router.get("/inventory", name="List LINBO server hardware inventories")
 def list_driver_inventory(
     include_devices: bool = Query(default=False),
+    school: str = Query(default="default-school"),
     who: AuthenticatedUser = Depends(RoleChecker("G")),
     manager=Depends(get_driver_manager),
 ):
@@ -84,8 +147,12 @@ def list_driver_inventory(
     - global-administrators
     """
 
+    check_valid_school_or_404(school)
     try:
-        return manager.list_inventory(include_devices=include_devices)
+        return manager.list_inventory(
+            include_devices=include_devices,
+            school=school,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -97,6 +164,7 @@ def list_driver_inventory(
 def get_driver_inventory(
     hostname: str,
     include_devices: bool = Query(default=True),
+    school: str = Query(default="default-school"),
     who: AuthenticatedUser = Depends(RoleChecker("G")),
     manager=Depends(get_driver_manager),
 ):
@@ -106,10 +174,12 @@ def get_driver_inventory(
     - global-administrators
     """
 
+    check_valid_school_or_404(school)
     try:
         inventory = manager.get_inventory(
             hostname,
             include_devices=include_devices,
+            school=school,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -153,14 +223,17 @@ def create_driver_profile(
     - global-administrators
     """
 
+    errors = _get_driver_error_types()
     try:
         return manager.create_profile(
             name=content.name,
             vendor=content.vendor,
             products=content.products,
         )
-    except FileExistsError as exc:
+    except errors.profile_conflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except errors.storage_security as exc:
+        _raise_storage_http_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -181,15 +254,20 @@ def create_driver_profile_from_inventory(
     - global-administrators
     """
 
+    check_valid_school_or_404(content.school)
+    errors = _get_driver_error_types()
     try:
         return manager.create_profile_from_inventory(
             hostname=content.hostname,
             name=content.name,
+            school=content.school,
         )
-    except FileNotFoundError as exc:
+    except errors.inventory_not_found as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except FileExistsError as exc:
+    except errors.profile_conflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except errors.storage_security as exc:
+        _raise_storage_http_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -209,8 +287,11 @@ def get_driver_profile(
     - global-administrators
     """
 
+    errors = _get_driver_error_types()
     try:
         profile = manager.get_profile(profile_name)
+    except errors.storage_security as exc:
+        _raise_storage_http_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -239,6 +320,7 @@ def update_driver_profile_match(
     - global-administrators
     """
 
+    errors = _get_driver_error_types()
     try:
         return manager.update_match(
             profile_name,
@@ -247,6 +329,8 @@ def update_driver_profile_match(
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except errors.storage_security as exc:
+        _raise_storage_http_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -267,12 +351,15 @@ def set_driver_profile_image(
     - global-administrators
     """
 
+    errors = _get_driver_error_types()
     try:
         return manager.set_profile_image(profile_name, content.image)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (FileExistsError, RuntimeError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (errors.hook_ownership, errors.hook_transaction) as exc:
+        _raise_hook_http_error(exc, errors)
+    except errors.storage_security as exc:
+        _raise_storage_http_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -292,12 +379,15 @@ def remove_driver_profile_image(
     - global-administrators
     """
 
+    errors = _get_driver_error_types()
     try:
         return manager.remove_profile_image(profile_name)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (FileExistsError, RuntimeError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (errors.hook_ownership, errors.hook_transaction) as exc:
+        _raise_hook_http_error(exc, errors)
+    except errors.storage_security as exc:
+        _raise_storage_http_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -317,10 +407,13 @@ def delete_driver_profile(
     - global-administrators
     """
 
+    errors = _get_driver_error_types()
     try:
         deleted = manager.delete_profile(profile_name)
-    except FileExistsError as exc:
+    except errors.profile_assigned as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except errors.storage_security as exc:
+        _raise_storage_http_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
