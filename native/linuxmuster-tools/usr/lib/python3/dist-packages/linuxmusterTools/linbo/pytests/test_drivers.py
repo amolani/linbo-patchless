@@ -149,7 +149,7 @@ def test_invalid_image_does_not_mutate_legacy_match_rule(tmp_path):
     match_path.write_text(legacy, encoding="utf-8")
     manager = LinboDriverManager(drivers_base, images_base=tmp_path / "images")
 
-    with pytest.raises(ValueError, match="dot-separated"):
+    with pytest.raises(ValueError, match=r"must not contain '\.\.'"):
         manager.set_profile_image("Legacy", "bad..image")
 
     assert match_path.read_text(encoding="utf-8") == legacy
